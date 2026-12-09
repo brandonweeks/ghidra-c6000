@@ -131,6 +131,12 @@
 
 ### Added
 
+* `C6000InstructionTiming` makes the exact schedules' per-instruction timing public: base
+  mnemonic, result latency, DP pair result phases, functional-unit occupancy and the MVC and
+  loop-buffer special cases, as `C6000PipelineCompiler` used them privately. Code that executes
+  C6000 p-code with packet timing can use the same contracts. No schedule changes. New fixture
+  `instruction-timing`.
+
 * `C6000 Data Page`: B14, the data page pointer, gets the value the start-up code loads into it
   at every function but the one that loads it, so B14-relative accesses to near data read as
   the globals they address instead of offsets from `unaff_B14`. The value is taken only where

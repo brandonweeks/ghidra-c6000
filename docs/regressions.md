@@ -226,6 +226,12 @@ saturating SAT reads the old CSR and the cycle after that the new one; an `MVC` 
 in SAT's own packet lands first. An `MVC` to CSR in the next packet, and a SAT in a
 return's last delay slot, are refused (SPRUFE8B p. 437, Table 2-9, 2.9.13).
 
+`tests/fixtures/instruction-timing.py IMAGE [be]` and `C6000InstructionTimingTest.java` check
+`C6000InstructionTiming`, the per-instruction timing table the exact schedules use: the base
+mnemonic of three decoded `cl6x` 8.3.15 words (ADD, B, NOP) and of predicated, compact and
+unit-suffixed spellings, and one instruction of each latency, DP result phase and
+functional-unit occupancy class against its SPRUFE8B contract (4.2.1-4.2.16).
+
 `tests/fixtures/compact-memory.py IMAGE CASES.json [be]` and
 `C6000CompactMemoryTest.java CASES.json` execute 960 native instruction checks
 and 960 exact-schedule checks per endian mode. They cover compact offset,
