@@ -7,7 +7,9 @@ import java.util.Collections;
 import java.util.List;
 import ghidra.program.model.listing.Instruction;
 import ghidra.program.model.listing.Program;
+import ghidra.program.model.mem.Memory;
 import ghidra.program.model.mem.MemoryAccessException;
+import ghidra.program.model.mem.MemoryBlock;
 
 /** Physical packet boundaries, SPRUFE8B 3.5 and 3.10.2.3 / Table 3-16. */
 public final class C6000ExecutionPackets {
@@ -68,6 +70,27 @@ public final class C6000ExecutionPackets {
         return (header >>> 28) == 0xe && (header & (1 << 20)) != 0;
     }
 
+    /**
+     * Same as {@code memory.getAllInitializedAddressSet().contains(start, end)}.
+     * Ghidra 12.2 never stores the memory map's address-set views, so that call
+     * rebuilds them from every block each time; slot() makes it once per
+     * instruction visited. An unmapped block's bytes are in the initialized set
+     * exactly when the block is initialized; a mapped block's depend on its
+     * source, so those fall back to the full set.
+     */
+    static boolean initialized(Memory memory, Address start, Address end) {
+        Address at = start;
+        while (true) {
+            MemoryBlock block = memory.getBlock(at);
+            if (block == null) return false;
+            if (block.isMapped()) return memory.getAllInitializedAddressSet().contains(start, end);
+            if (!block.isInitialized()) return false;
+            if (block.getEnd().compareTo(end) >= 0) return true;
+            at = block.getEnd().next();
+            if (at == null) return false;
+        }
+    }
+
     /** Minimal physical instruction shape; headers occupy bytes but no execute cycle. */
     private record Slot(Address at, int length, boolean parallel, boolean header) { }
 
@@ -81,7 +104,7 @@ public final class C6000ExecutionPackets {
         if (block == null || !block.isInitialized()) throw new MemoryAccessException("Uninitialized code");
         boolean compactPacket = false;
         int header = 0;
-        if (memory.getAllInitializedAddressSet().contains(ha, ha.add(3))) {
+        if (initialized(memory, ha, ha.add(3))) {
             header = memory.getInt(ha);
             compactPacket = (header >>> 28) == 0xe;
         }

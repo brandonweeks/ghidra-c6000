@@ -238,7 +238,7 @@ public final class C6000PacketContext {
     /** Read-only physical header fields for isolated decoders; never writes ProgramContext. */
     static Map<String,Integer> physicalDecodeFields(Program program,Address at)throws Exception {
         long base=at.getOffset()&~31L;int offset=(int)(at.getOffset()-base);
-        Address headerAt=at.getAddressSpace().getAddressInThisSpaceOnly(base+28);int header=program.getMemory().getAllInitializedAddressSet().contains(headerAt, headerAt.add(3))?program.getMemory().getInt(headerAt):0;
+        Address headerAt=at.getAddressSpace().getAddressInThisSpaceOnly(base+28);int header=C6000ExecutionPackets.initialized(program.getMemory(), headerAt, headerAt.add(3))?program.getMemory().getInt(headerAt):0;
         if((header>>>28)!=0xe)return Map.of("c_is16",0,"c_isheader",0,"c_hdrpkt",0,"c_rs",0,"c_dsz",0,"c_prot",0,"c_br",0,"c_sat",0,"c_pfollow",0);
         int layout=(header>>>LAYOUT_SHIFT)&LAYOUT_MASK;
         boolean compact=offset<28&&((layout>>>(offset/4))&1)!=0;
