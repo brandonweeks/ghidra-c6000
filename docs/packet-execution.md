@@ -25,6 +25,7 @@ var result = new C6000PacketExecutor(program, state).run(entry, pc -> pc.equals(
 | Sticky status | ABS and SAT on CSR/SSR, and floating-point instructions on FADCR/FAUCR/FMCR, write `FLAG | events`; only the events land, ORed in, so an MVC that clears the register in between is kept. |
 | Memory | Loads and stores access memory at issue. They reach memory in the same phase, so their order relative to each other is the hardware's. |
 | Branches | A branch to program memory lands five cycles after the cycle that issued it (3.5). A branch may issue in another's delay slots; two that land in the same cycle are refused. A landing ends the remaining NOP cycles. |
+| CALLP | Links the execute packet after its own (A3 or B3), whatever the decode's `inst_next`. |
 | Idle cycles | `NOP n`, `BNOP n`, `ADDKPC n`, CALLP and protected loads (3.10.2.2) hold the next fetch, exactly as the exact schedules count them. |
 | Loops | A packet that starts with SPLOOP, SPLOOPD or SPLOOPW runs through `C6000LoopExecutor`, see [software-loop conformance](software-loop-conformance.md#executing-a-loop). The loop must be disassembled. |
 | IDLE | Stops with `IDLE` and the address of the next packet. |

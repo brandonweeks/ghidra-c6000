@@ -118,7 +118,8 @@ public final class C6000LoopExecutor {
 				cycles.drain();
 				return new Result(cycles.now(), Stop.BRANCH, cycles.landingTarget(), replay);
 			}
-			cycles.issue(programPacket(), false);
+			var packet = programPacket();
+			cycles.issue(packet, false, cursor);
 			cycles.endCycle();
 		}
 		cycles.drain();
@@ -190,7 +191,7 @@ public final class C6000LoopExecutor {
 			if (operation.idleOnly) continue;
 			(operation.origin == Origin.BUFFER ? buffered : fetched).add(operation.instruction);
 		}
-		cycles.issue(fetched, false);
+		cycles.issue(fetched, false, cursor);
 		cycles.issue(buffered, true);
 		cycles.endCycle();
 		cycles.set(ilc, cycle.ilcAfter);

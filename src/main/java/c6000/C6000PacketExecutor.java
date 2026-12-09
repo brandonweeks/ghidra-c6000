@@ -99,7 +99,7 @@ public final class C6000PacketExecutor {
 				}
 				continue;
 			}
-			cycles.issue(packet, false);
+			cycles.issue(packet, false, next);
 			cycles.endCycle();
 			pc = next;
 			if (cycles.takeIdle()) return stop(Stop.IDLE, pc);

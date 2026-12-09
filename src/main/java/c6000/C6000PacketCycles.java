@@ -115,7 +115,15 @@ final class C6000PacketCycles {
 	 * issues: they may not branch.
 	 */
 	void issue(List<Instruction> instructions, boolean buffered) {
-		for (Instruction instruction : instructions) execute(instruction, buffered);
+		issue(instructions, buffered, null);
+	}
+
+	/**
+	 * Issue an execute packet fetched from program memory; {@code next} is the address of the
+	 * execute packet after it, the link a CALLP in it writes (SPRUFE8B CALLP).
+	 */
+	void issue(List<Instruction> instructions, boolean buffered, Address next) {
+		for (Instruction instruction : instructions) execute(instruction, buffered, next);
 	}
 
 	/** Land the writes due in this cycle and move to the next. */
@@ -136,7 +144,7 @@ final class C6000PacketCycles {
 		state.setVar(registers, commit.offset, 1, false, new byte[] { value });
 	}
 
-	private void execute(Instruction listed, boolean buffered) {
+	private void execute(Instruction listed, boolean buffered, Address next) {
 		String name = C6000InstructionTiming.baseMnemonic(listed);
 		if (LATE_READS.contains(name)) {
 			throw new UnsupportedOperationException(name + " reads operands after E1 at " + listed.getAddress());
@@ -171,6 +179,22 @@ final class C6000PacketCycles {
 			exec.step(frame, PcodeUseropLibrary.nil());
 		}
 
+		// The decoded link is inst_next, the instruction after CALLP; the hardware links the
+		// execute packet after CALLP's, past its parallel companions.
+		if (name.equals("CALLP")) {
+			if (next == null) throw new UnsupportedOperationException("CALLP outside a fetched packet at " + listed.getAddress());
+			byte[] link = arithmetic.fromConst(next.getOffset(), 4);
+			for (String side : List.of("A3", "B3")) {
+				long base = program.getRegister(side).getAddress().getOffset();
+				for (int k = 0; k < overlay.writes.size(); k++) {
+					Write write = overlay.writes.get(k);
+					if (write.offset >= base && write.offset < base + 4) {
+						overlay.writes.set(k, new Write(write.offset, link[(int) (write.offset - base)], write.op,
+							write.output, write.size));
+					}
+				}
+			}
+		}
 		boolean bigEndian = language.isBigEndian();
 		var phase = C6000InstructionTiming.resultPhase(name);
 		for (var event : overlay.events.entrySet()) {

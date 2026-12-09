@@ -264,6 +264,10 @@
 
 ### Fixed
 
+* `C6000PacketExecutor` links a CALLP to the execute packet after its own, past its parallel
+  companions. Without a proven delay window the decoded link is the next instruction, so the
+  companions ran again on return. New fixture `packet-callp`.
+
 * A C6000 ELF (e_machine 140, `EM_TI_C6000`) gets the C6000 language without choosing it.
   The loader opinion named `ghidra.app.util.opinion.ElfLoader`, but Ghidra looks opinions up
   by the loader's name, `Executable and Linking Format (ELF)`, so it never matched: the
