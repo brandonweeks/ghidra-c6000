@@ -6,7 +6,7 @@
   comes from the ELF header, so the opinion does not have to guess.
 -->
 <opinions>
-  <constraint loader="ghidra.app.util.opinion.ElfLoader"
+  <constraint loader="Executable and Linking Format (ELF)"
               compilerSpecID="default">
     <constraint primary="140"
                 processor="C6000"
