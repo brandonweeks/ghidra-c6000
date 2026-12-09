@@ -4,6 +4,12 @@
 
 ### Changed
 
+* Delay-window recovery and packet decoding check that a fetch-packet header is initialized
+  from the memory blocks around it, not from `Memory.getAllInitializedAddressSet()`. Since
+  Ghidra 12.2 that call rebuilds the memory map's address sets from every block each time, and
+  it was made for every instruction a delay window walks, so analysis slowed with the number
+  of blocks. Results are unchanged; new check `C6000InitializedBlocksTest`.
+
 * `tools/verify.py` fails a case whose headless log says the analysis timed out, and passes
   `-analysisTimeoutPerFile 120` for `switch-case-past-end`, so an analysis that does not end
   fails in about two minutes.

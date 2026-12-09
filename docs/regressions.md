@@ -521,6 +521,11 @@ idempotence.
 `C6000DelaySafetyTest.java` refuses nested control transfers, defined data and another
 function's entry, and an oversized execute packet, predicated PROT loads, IDLE and
 conflicting multicycle NOP generators (seven refusal cases).
+`C6000InitializedBlocksTest.java`, run beside it on the same image, adds adjacent
+initialized blocks split inside a word, an uninitialized block, a gap and a byte-mapped
+block, and checks that `C6000ExecutionPackets.initialized`, which decides whether a
+fetch-packet header can be read, agrees with `Memory.getAllInitializedAddressSet()` for
+every range of one to eight bytes around them.
 `packet-call.py IMAGE CASES.tsv [be]` and `C6000PacketCallTest.java CASES.tsv` check six
 CALLP cases across both link registers, including mixed-width companions that read the
 old link. Run all three scripts in both endian modes. Reuse direct-flow,
