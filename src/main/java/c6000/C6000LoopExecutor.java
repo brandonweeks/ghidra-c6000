@@ -74,11 +74,27 @@ public final class C6000LoopExecutor {
 	private int programIdle;
 	private boolean programFetch;
 
-	private C6000LoopExecutor(Program program, PcodeExecutorState<byte[]> state) {
+	private ReplayResult replay;
+
+	/** Where program fetch resumes after a loop that no branch ended. */
+	record Continuation(boolean landed, Address cursor, int idle) { }
+
+	private C6000LoopExecutor(Program program, C6000PacketCycles cycles) {
 		this.program = program;
 		this.listing = program.getListing();
-		this.cycles = new C6000PacketCycles(program, state);
+		this.cycles = cycles;
 		this.ilc = program.getRegister("ILC");
+	}
+
+	/**
+	 * Run the loop at {@code sploop} on {@code cycles} until its replay completes or a branch
+	 * lands. The caller fetches from the continuation's cursor once its idle cycles pass.
+	 */
+	static Continuation enter(Program program, C6000PacketCycles cycles, Address sploop,
+			int maxCycles) throws MemoryAccessException {
+		var executor = new C6000LoopExecutor(program, cycles);
+		boolean landed = executor.loop(sploop, maxCycles);
+		return new Continuation(landed, executor.cursor, executor.programIdle);
 	}
 
 	/**
@@ -89,10 +105,28 @@ public final class C6000LoopExecutor {
 	 */
 	public static Result execute(Program program, PcodeExecutorState<byte[]> state,
 			Address sploop, int maxCycles) throws MemoryAccessException {
-		return new C6000LoopExecutor(program, state).run(sploop, maxCycles);
+		return new C6000LoopExecutor(program, new C6000PacketCycles(program, state)).run(sploop, maxCycles);
 	}
 
 	private Result run(Address at, int maxCycles) throws MemoryAccessException {
+		if (loop(at, maxCycles)) {
+			cycles.drain();
+			return new Result(cycles.now(), Stop.BRANCH, cycles.landingTarget(), replay);
+		}
+		while (cycles.now() < maxCycles) {
+			if (cycles.landing()) {
+				cycles.drain();
+				return new Result(cycles.now(), Stop.BRANCH, cycles.landingTarget(), replay);
+			}
+			cycles.issue(programPacket(), false);
+			cycles.endCycle();
+		}
+		cycles.drain();
+		return new Result(cycles.now(), Stop.CYCLE_LIMIT, null, replay);
+	}
+
+	/** Run the loop; true when a branch lands before the replay completes. */
+	private boolean loop(Address at, int maxCycles) throws MemoryAccessException {
 		Instruction start = listing.getInstructionAt(at);
 		if (start == null || !C6000InstructionTiming.baseMnemonic(start).startsWith("SPLOOP")) {
 			throw new IllegalArgumentException("no SPLOOP instruction at " + at);
@@ -117,35 +151,25 @@ public final class C6000LoopExecutor {
 		long initialIlc = value(ilc);
 		cursor = after(packet(kernel));
 
-		ReplayResult replay;
 		try {
+			int budget = maxCycles - cycles.now();
 			if (buffer.kind() == C6000LoopBuffer.Kind.SPLOOPW) {
 				Register predicate = predicate(creg);
-				replay = buffer.replayWhileDetailed(initialIlc, maxCycles - 1, this::cycle,
+				replay = buffer.replayWhileDetailed(initialIlc, budget, this::cycle,
 					() -> (value(predicate) != 0) != negate);
 			}
 			else {
-				replay = buffer.replayCountedDetailed(initialIlc, maxCycles - 1, this::cycle);
+				replay = buffer.replayCountedDetailed(initialIlc, budget, this::cycle);
 			}
 		}
 		catch (Landed landed) {
-			cycles.drain();
-			return new Result(cycles.now(), Stop.BRANCH, cycles.landingTarget(), null);
+			return true;
 		}
 		if (replay.outcome != C6000LoopBuffer.Outcome.COMPLETE) {
 			throw new IllegalStateException("loop ended by " + replay.outcome);
 		}
 		programFetch = replay.firstPostBodyCycle >= 0;
-		while (cycles.now() < maxCycles) {
-			if (cycles.landing()) {
-				cycles.drain();
-				return new Result(cycles.now(), Stop.BRANCH, cycles.landingTarget(), replay);
-			}
-			cycles.issue(programPacket(), false);
-			cycles.endCycle();
-		}
-		cycles.drain();
-		return new Result(cycles.now(), Stop.CYCLE_LIMIT, null, replay);
+		return false;
 	}
 
 	private void cycle(Cycle cycle) {
@@ -185,18 +209,7 @@ public final class C6000LoopExecutor {
 		}
 		if (head == null) throw new IllegalArgumentException("no instruction at " + cursor);
 		List<Instruction> packet = packet(head);
-		int idle = 1;
-		for (Instruction instruction : packet) {
-			String name = C6000InstructionTiming.baseMnemonic(instruction);
-			if (name.equals("NOP") && instruction.getScalar(0) != null) {
-				idle = Math.max(idle, (int) instruction.getScalar(0).getValue());
-			}
-			if (name.equals("BNOP")) {
-				idle = Math.max(idle, C6000ExecutionPackets.bnopCount(program, instruction));
-			}
-			if (name.equals("CALLP")) idle = Math.max(idle, 6);
-		}
-		programIdle = idle - 1;
+		programIdle = C6000PacketExecutor.span(program, packet) - 1;
 		cursor = after(packet);
 		return packet;
 	}

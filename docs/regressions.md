@@ -246,6 +246,16 @@ and, where the fixture gives one, the cycle count the exact compiler reaches for
 code. The loop-buffer model and the compiler are separate implementations of SPRUFE8B
 chapter 7, so the case also checks them against each other.
 
+`C6000PacketExecutorTest.java` executes the functions of thirteen exact-schedule fixtures with
+`C6000PacketExecutor` (`docs/packet-execution.md`): `pipeline-loop`, `-counter-branch`,
+`-pointer-branch`, `-predicated-return`, `-load-alias`, `-mpyli`, `-rotl`, `-bnop`, `-sat`,
+`-andn`, `-pack`, `-scalar-ops` and `-predicated-collision`, 1,415 functions in each byte
+order. Each must reach the registers, memory, program counter and cycle count the exact
+compiler reaches; rows the compiler refuses are skipped. Presets that a fixture's own test
+applies (AMR, CSR, seeded memory) are script arguments. `pipeline-dp`, `-dp-arithmetic` and
+`-c67x` use the DP operations that read after E1, and `pipeline-store-tail` needs TI's
+compiler, so they are not run.
+
 `tests/fixtures/compact-memory.py IMAGE CASES.json [be]` and
 `C6000CompactMemoryTest.java CASES.json` execute 960 native instruction checks
 and 960 exact-schedule checks per endian mode. They cover compact offset,

@@ -137,6 +137,14 @@
 
 ### Added
 
+* `C6000PacketExecutor` executes C6000 code on a concrete p-code state one execute packet per
+  cycle: operands read as the cycle began, register writes landing at their
+  `C6000InstructionTiming` phase, sticky status events ORed in, branches landing after five
+  delay slots (also in another branch's delay slots), NOP/BNOP/ADDKPC/CALLP/protected-load idle
+  cycles, IDLE, and SPLOOP packets through `C6000LoopExecutor`. Code is decoded from memory,
+  so it need not be disassembled. See `docs/packet-execution.md`. New check
+  `C6000PacketExecutorTest` on thirteen exact-schedule fixtures.
+
 * `C6000LoopExecutor` executes a software-pipelined loop on a concrete p-code state. The
   `C6000LoopBuffer` schedule says what issues in each cycle; each instruction runs its own
   p-code, all instructions of a cycle read before any writes, and each register write lands at

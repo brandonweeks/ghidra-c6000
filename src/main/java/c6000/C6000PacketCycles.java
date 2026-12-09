@@ -63,8 +63,9 @@ final class C6000PacketCycles {
 	private static final Set<String> LATE_READS = Set.of("ADDDP", "SUBDP", "CMPEQDP", "CMPLTDP",
 		"CMPGTDP", "MPYSPDP", "MPYDP");
 
-	private record Write(byte value, int op, long output, int size) { }
-	private record Commit(long offset, byte value) { }
+	private record Write(long offset, byte value, int op, long output, int size) { }
+	/** A byte landing; a sticky status byte is ORed in. */
+	private record Commit(long offset, byte value, boolean or) { }
 
 	private final Program program;
 	private final SleighLanguage language;
@@ -73,9 +74,9 @@ final class C6000PacketCycles {
 	private final AddressSpace registers;
 	private final TreeMap<Integer, List<Commit>> commits = new TreeMap<>();
 	private final Map<Address, PcodeOp[]> code = new HashMap<>();
+	private final TreeMap<Integer, Address> landings = new TreeMap<>();
 	private int now;
-	private int landingCycle = -1;
-	private Address landingTarget;
+	private boolean idle;
 
 	C6000PacketCycles(Program program, PcodeExecutorState<byte[]> state) {
 		this.program = program;
@@ -91,9 +92,19 @@ final class C6000PacketCycles {
 	int now() { return now; }
 
 	/** Whether a branch lands in the cycle that issues next: its target is fetched instead. */
-	boolean landing() { return landingCycle == now; }
+	boolean landing() { return landings.containsKey(now); }
 
-	Address landingTarget() { return landingTarget; }
+	Address landingTarget() { return landings.get(now); }
+
+	/** The branch target landing in the cycle that issues next, no longer pending. */
+	Address takeLanding() { return landings.remove(now); }
+
+	/** Whether an IDLE has issued since the last call. */
+	boolean takeIdle() {
+		boolean issued = idle;
+		idle = false;
+		return issued;
+	}
 
 	void set(Register register, long value) {
 		state.setVar(register, arithmetic.fromConst(value, register.getMinimumByteSize()));
@@ -120,7 +131,9 @@ final class C6000PacketCycles {
 	}
 
 	private void land(Commit commit) {
-		state.setVar(registers, commit.offset, 1, false, new byte[] { commit.value });
+		byte value = commit.value;
+		if (commit.or) value |= state.getVar(registers, commit.offset, 1, false, Reason.EXECUTE_READ)[0];
+		state.setVar(registers, commit.offset, 1, false, new byte[] { value });
 	}
 
 	private void execute(Instruction listed, boolean buffered) {
@@ -133,12 +146,21 @@ final class C6000PacketCycles {
 			throw new UnsupportedOperationException("no timing contract for " + name + " at " + listed.getAddress());
 		}
 		int latency = contract.getAsInt();
-		PcodeOp[] ops = code.computeIfAbsent(listed.getAddress(), this::hardwarePcode);
+		PcodeOp[] ops = code.computeIfAbsent(listed.getAddress(), at -> decode(program, at).getPcode());
 		boolean memory = C6000InstructionTiming.isLoad(name) || C6000InstructionTiming.isStore(name);
 		Set<Integer> loaded = memory ? C6000MemoryWritePhases.loadWrites(ops) : Set.of();
 
+		// SPRUFE8B 2.8.4, 2.8.8, 4.2: the status bits an instruction raises are sticky. It writes
+		// FLAG | events; the events land and join the register, so an MVC that clears it in
+		// between is kept.
+		Set<Long> flagRegisters = new java.util.HashSet<>();
+		for (String register : name.equals("ABS") || name.equals("SAT") ? List.of("CSR", "SSR") :
+				name.equals("MVC") ? List.<String> of() : List.of("FADCR", "FAUCR", "FMCR")) {
+			Register r = program.getRegister(register);
+			if (r != null) flagRegisters.add(r.getAddress().getOffset());
+		}
 		Overlay overlay = new Overlay();
-		Exec exec = new Exec(overlay, listed, buffered);
+		Exec exec = new Exec(overlay, listed, buffered, flagRegisters);
 		PcodeFrame frame = exec.begin(Arrays.asList(ops),
 			PcodeUseropLibrary.<byte[]> nil().getSymbols(language));
 		int steps = 0;
@@ -151,9 +173,16 @@ final class C6000PacketCycles {
 
 		boolean bigEndian = language.isBigEndian();
 		var phase = C6000InstructionTiming.resultPhase(name);
-		for (var entry : overlay.writes.entrySet()) {
-			long offset = entry.getKey();
-			Write write = entry.getValue();
+		for (var event : overlay.events.entrySet()) {
+			byte[] bits = event.getValue();
+			for (int k = 0; k < bits.length; k++) {
+				commits.computeIfAbsent(now + latency - 1, c -> new ArrayList<>())
+					.add(new Commit(event.getKey() + k, bits[k], true));
+			}
+		}
+		for (Write write : overlay.writes) {
+			long offset = write.offset;
+			if (flagRegisters.contains(offset & ~3L)) continue;
 			int at;
 			if (memory) {
 				at = loaded.contains(write.op) ? 5 : 1;
@@ -171,30 +200,38 @@ final class C6000PacketCycles {
 				}
 			}
 			if (at < 1) continue;
-			commits.computeIfAbsent(now + at - 1, k -> new ArrayList<>()).add(new Commit(offset, write.value));
+			commits.computeIfAbsent(now + at - 1, k -> new ArrayList<>()).add(new Commit(offset, write.value, false));
 		}
 	}
 
-	/** The instruction without packet staging or a proven delay window: the hardware's p-code. */
-	private PcodeOp[] hardwarePcode(Address at) {
+	/**
+	 * The instruction at {@code at} as the hardware executes it: decode fields from the bytes
+	 * of its fetch packet, without packet staging or a proven delay window. It need not be
+	 * disassembled.
+	 */
+	static PseudoInstruction decode(Program program, Address at) {
 		try {
+			var language = program.getLanguage();
 			var context = new ProcessorContextImpl(language);
 			var value = program.getProgramContext().getRegisterValue(language.getContextBaseRegister(), at);
 			if (value != null) context.setRegisterValue(value);
-			setContext(context, "c_flow_delay", 0);
-			setContext(context, "c_schedule_entry", 0);
-			setContext(context, "c_branch_terminal", 1);
+			for (var field : C6000PacketContext.physicalDecodeFields(program, at).entrySet()) {
+				setContext(program, context, field.getKey(), field.getValue());
+			}
+			setContext(program, context, "c_flow_delay", 0);
+			setContext(program, context, "c_schedule_entry", 0);
+			setContext(program, context, "c_branch_terminal", 1);
 			C6000PacketStagingAnalyzer.unstage(program, context);
 			MemBuffer bytes = new DumbMemBufferImpl(program.getMemory(), at);
 			var prototype = language.parse(bytes, context, false);
-			return new PseudoInstruction(program, at, prototype, bytes, context).getPcode();
+			return new PseudoInstruction(program, at, prototype, bytes, context);
 		}
 		catch (Exception e) {
 			throw new IllegalStateException("cannot decode " + at, e);
 		}
 	}
 
-	private void setContext(ProcessorContextImpl context, String name, int value) {
+	private static void setContext(Program program, ProcessorContextImpl context, String name, int value) {
 		Register register = program.getRegister(name);
 		if (register != null) context.setRegisterValue(new RegisterValue(register, BigInteger.valueOf(value)));
 	}
@@ -203,11 +240,35 @@ final class C6000PacketCycles {
 	private final class Exec extends PcodeExecutor<byte[]> {
 		private final Instruction instruction;
 		private final boolean buffered;
+		private final Overlay overlay;
+		private final Set<Long> flagRegisters;
 
-		Exec(Overlay overlay, Instruction instruction, boolean buffered) {
+		Exec(Overlay overlay, Instruction instruction, boolean buffered, Set<Long> flagRegisters) {
 			super(C6000PacketCycles.this.language, C6000PacketCycles.this.arithmetic, overlay, Reason.EXECUTE_READ);
 			this.instruction = instruction;
 			this.buffered = buffered;
+			this.overlay = overlay;
+			this.flagRegisters = flagRegisters;
+		}
+
+		@Override
+		public void stepOp(PcodeOp op, PcodeFrame frame, PcodeUseropLibrary<byte[]> library) {
+			var out = op.getOutput();
+			if (out != null && out.isRegister() && flagRegisters.contains(out.getOffset() & ~3L)) {
+				int other = op.getOpcode() != PcodeOp.INT_OR ? -1 :
+					op.getInput(0).isRegister() && op.getInput(0).getOffset() == out.getOffset() ? 1 :
+					op.getInput(1).isRegister() && op.getInput(1).getOffset() == out.getOffset() ? 0 : -1;
+				if (other < 0) {
+					throw new UnsupportedOperationException("status update is not FLAG | events at " + instruction.getAddress());
+				}
+				byte[] bits = state.getVar(op.getInput(other), reason);
+				overlay.events.merge(out.getOffset(), bits.clone(), (a, b) -> {
+					byte[] merged = a.clone();
+					for (int k = 0; k < merged.length; k++) merged[k] |= b[k];
+					return merged;
+				});
+			}
+			super.stepOp(op, frame, library);
 		}
 
 		@Override
@@ -244,6 +305,10 @@ final class C6000PacketCycles {
 		@Override
 		public void executeCallother(PcodeOp op, PcodeFrame frame, PcodeUseropLibrary<byte[]> library) {
 			String name = language.getUserDefinedOpName(getCallotherOpNumber(op));
+			if (name.equals("c6000_idle")) {
+				idle = true;
+				return;
+			}
 			// Loop-buffer commands: the loop executor applies them to the schedule.
 			if (!LOOP_CONTROL.contains(name)) {
 				throw new UnsupportedOperationException(name + " at " + instruction.getAddress());
@@ -260,9 +325,10 @@ final class C6000PacketCycles {
 			// A predicated branch not taken leaves its instruction through inst_next.
 			if (target.equals(instruction.getMaxAddress().next())) return;
 			if (buffered) throw new UnsupportedOperationException("branch from the loop buffer at " + instruction.getAddress());
-			if (landingCycle > now) throw new UnsupportedOperationException("branch in the delay slots of a branch at " + instruction.getAddress());
-			landingCycle = now + 6;
-			landingTarget = target;
+			// A branch may issue in another's delay slots; two cannot land together.
+			if (landings.putIfAbsent(now + 6, target) != null) {
+				throw new UnsupportedOperationException("two branches land in one cycle at " + instruction.getAddress());
+			}
 		}
 	}
 
@@ -272,7 +338,12 @@ final class C6000PacketCycles {
 	 * to the state; unique space is private.
 	 */
 	private final class Overlay implements PcodeExecutorState<byte[]> {
-		final Map<Long, Write> writes = new LinkedHashMap<>();
+		/** Every register write in order, each landing at its own phase. */
+		final List<Write> writes = new ArrayList<>();
+		/** The latest write to each byte: what the instruction itself reads back. */
+		final Map<Long, Byte> latest = new HashMap<>();
+		/** Status event bits by register offset, ORed in when they land. */
+		final Map<Long, byte[]> events = new LinkedHashMap<>();
 		final BytesPcodeExecutorState unique = new BytesPcodeExecutorState(language, PcodeStateCallbacks.NONE);
 		int op;
 		PcodeOp current;
@@ -301,8 +372,9 @@ final class C6000PacketCycles {
 				long at = offset(offset);
 				var output = current == null ? null : current.getOutput();
 				for (int k = 0; k < size; k++) {
-					writes.put(at + k, new Write(value[k], op, output == null ? at : output.getOffset(),
+					writes.add(new Write(at + k, value[k], op, output == null ? at : output.getOffset(),
 						output == null ? size : output.getSize()));
+					latest.put(at + k, value[k]);
 				}
 			}
 			else {
@@ -322,8 +394,8 @@ final class C6000PacketCycles {
 			long at = offset(offset);
 			byte[] value = state.getVar(space, at, size, false, reason).clone();
 			for (int k = 0; k < size; k++) {
-				Write write = writes.get(at + k);
-				if (write != null) value[k] = write.value;
+				Byte written = latest.get(at + k);
+				if (written != null) value[k] = written;
 			}
 			return value;
 		}

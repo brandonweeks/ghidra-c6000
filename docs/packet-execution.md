@@ -1,0 +1,48 @@
+# Packet execution
+
+`C6000PacketExecutor` runs C6000 code on a concrete Ghidra p-code state
+(`PcodeExecutorState<byte[]>`, for example `BytesPcodeExecutorState`), one execute packet
+per cycle, with the timing of [TI SPRUFE8B](https://www.ti.com/lit/ug/sprufe8b/sprufe8b.pdf)
+chapters 3 and 4. It is meant for emulating code whose packets depend on that timing:
+reading a register in a load's delay slots, branching in the delay slots of a branch, or a
+software-pipelined loop. Ghidra's stock emulator runs each instruction to completion in
+order, so it gets such code wrong.
+
+```java
+var state = new BytesPcodeExecutorState(program.getLanguage(), PcodeStateCallbacks.NONE);
+// ... set registers and memory ...
+var result = new C6000PacketExecutor(program, state).run(entry, pc -> pc.equals(stop), 10_000);
+// result.stop is STOP_ADDRESS, IDLE or CYCLE_LIMIT; result.cycles; result.pc
+```
+
+## Cycle model
+
+| Behaviour | Rule |
+|---|---|
+| Fetch | The packet at the program counter, past fetch-packet headers. Instructions are decoded from memory with the header's fields; the code need not be disassembled. |
+| Reads | Every instruction of a packet reads the state as the cycle began (2.7). |
+| Register writes | Each lands at the end of the cycle its `C6000InstructionTiming` phase names: E1 for single-cycle instructions and address updates, E5 for load data, the DP pair's high word a phase after its low word. An instruction sees its own earlier writes. |
+| Sticky status | ABS and SAT on CSR/SSR, and floating-point instructions on FADCR/FAUCR/FMCR, write `FLAG | events`; only the events land, ORed in, so an MVC that clears the register in between is kept. |
+| Memory | Loads and stores access memory at issue. They reach memory in the same phase, so their order relative to each other is the hardware's. |
+| Branches | A branch to program memory lands five cycles after the cycle that issued it (3.5). A branch may issue in another's delay slots; two that land in the same cycle are refused. A landing ends the remaining NOP cycles. |
+| Idle cycles | `NOP n`, `BNOP n`, `ADDKPC n`, CALLP and protected loads (3.10.2.2) hold the next fetch, exactly as the exact schedules count them. |
+| Loops | A packet that starts with SPLOOP, SPLOOPD or SPLOOPW runs through `C6000LoopExecutor`, see [software-loop conformance](software-loop-conformance.md#executing-a-loop). The loop must be disassembled. |
+| IDLE | Stops with `IDLE` and the address of the next packet. |
+| Stop | The stop predicate is tested at every fetch after the entry packet, once its idle cycles have passed. Writes still in flight land before `run` returns. |
+
+## Not modelled
+
+- Interrupts and exceptions.
+- ADDDP, SUBDP, the DP compares, MPYSPDP and MPYDP, which read operand words after E1:
+  refused.
+- Instructions without a `C6000InstructionTiming` contract, and the TSC and other userops:
+  refused.
+- What `C6000LoopExecutor` leaves out: predicated SPLOOP/SPLOOPD, reload, and the four-cycle
+  delay before the loop counter sees an MVC to ILC.
+
+## Checks
+
+`C6000PacketExecutorTest.java` runs the functions of the exact-schedule fixtures and requires
+the registers, memory, final program counter and cycle count the
+[exact compiler](pipeline-schedules.md) reaches for the same code. See
+[regressions](regressions.md) for the fixture list.

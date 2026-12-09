@@ -66,7 +66,9 @@ data at E5, its address update at E1). From the post-body window on, it fetches 
 packets after SPKERNEL, with their NOP cycles, and overlays them on the epilog. Execution ends
 when a branch from those packets lands; writes still in flight are then completed. ILC follows
 the schedule's counter. Items 1 and 2 below are covered this way for normal completion; the
-rest, and predicated SPLOOP/SPLOOPD, are refused or out of scope.
+rest, and predicated SPLOOP/SPLOOPD, are refused or out of scope. To run a loop as part of
+larger code, use [`C6000PacketExecutor`](packet-execution.md), which hands each SPLOOP packet
+to the loop executor.
 
 ## Remaining emulator state
 

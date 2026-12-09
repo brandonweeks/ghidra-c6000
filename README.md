@@ -116,6 +116,7 @@ More detail:
 - [docs/verification.md](docs/verification.md): reproducible checks, retained results, and optional corpus/GNU-oracle comparisons.
 - [docs/pipeline-schedules.md](docs/pipeline-schedules.md): exact timing contracts, supported phases and refusal boundaries.
 - [docs/software-loop-conformance.md](docs/software-loop-conformance.md): the software-loop behaviour contract for an emulator.
+- [docs/packet-execution.md](docs/packet-execution.md): executing code with packet timing on a p-code state.
 - [docs/release.md](docs/release.md): release compatibility and publishing checklist.
 
 ## Build
