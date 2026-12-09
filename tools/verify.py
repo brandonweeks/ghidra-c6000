@@ -47,6 +47,8 @@ CORE = [
     # The refusal script constructs its own memory blocks outside this small image.
     case("branch-flow", "DelaySafety", "C6000_DELAY_SAFETY_OK", args=[]),
     case("branch-flow", "FlowTarget", "C6000_FLOW_TARGET_OK"),
+    # The script adds its own memory blocks beside this small image.
+    case("branch-flow", "InitializedBlocks", "C6000_INITIALIZED_BLOCKS_OK", args=[]),
     case("delayed-call", "DelayedCall", "C6000_DELAYED_CALL_OK", None, analysis=True),
     case("compact-entry-window", "CompactEntryWindow", "C6000_COMPACT_ENTRY_WINDOW_OK", None, analysis=True),
     case("far-call-pair", "FarCallPair", "C6000_FAR_CALL_PAIR_OK", None, analysis=True),
