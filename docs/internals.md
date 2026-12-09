@@ -14,10 +14,12 @@ the analysis language variants and the source layout.
 | `C6000:LE:32:c67x`, `C6000:BE:32:c67x` | C67x / C67x+ cross-path timing with exact floating-point p-code |
 | `C6000:LE:32:c67x-analysis`, `C6000:BE:32:c67x-analysis` | C67x / C67x+ cross-path timing with concise floating-point p-code |
 
-An ELF loader opinion maps `EM_TI_C6000` (e_machine 140) to `C6000:LE:32:default`, so a
-little-endian C6000 ELF picks it automatically. The opinion only matches little-endian
-files; for a big-endian ELF or a raw binary, choose the language and (for raw images)
-the base address yourself.
+An ELF loader opinion maps `EM_TI_C6000` (e_machine 140) to `C6000:LE:32:default` or
+`C6000:BE:32:default`, so a C6000 ELF picks its language automatically. Ghidra keys
+opinions by the loader's name (`Executable and Linking Format (ELF)`), and `ElfLoader`
+drops a result whose byte order differs from the ELF header's, so the opinion has one
+entry per byte order. For a raw binary, choose the language and the base address
+yourself.
 
 The TI assembler gives every label in a code section a size-0 `STT_FUNC` symbol,
 local unless the label is declared global, so Ghidra's ELF loader starts a function at

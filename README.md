@@ -20,10 +20,11 @@ Each zip is tied to the Ghidra version it was built against. Releases include bu
 
 ## Quick start
 
-- **Little-endian ELF:** just import it. An ELF loader opinion maps
-  `EM_TI_C6000` (e_machine 140) to `C6000:LE:32:default`.
-- **Raw image or big-endian ELF:** in the import dialog choose the language
-  yourself and, for a raw image, set the base address.
+- **ELF:** just import it. An ELF loader opinion maps `EM_TI_C6000`
+  (e_machine 140) to `C6000:LE:32:default` or `C6000:BE:32:default`, by the
+  byte order in the ELF header.
+- **Raw image:** in the import dialog choose the language yourself and set the
+  base address.
 
 | Language id | Use |
 |---|---|

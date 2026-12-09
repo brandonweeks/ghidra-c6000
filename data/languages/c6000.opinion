@@ -2,15 +2,23 @@
 <!--
   Loader opinion for the TI C6000 family.
 
-  ELF: e_machine 140 (EM_TI_C6000) selects this language.  The endianness
-  comes from the ELF header, so the opinion does not have to guess.
+  ELF: e_machine 140 (EM_TI_C6000) selects this language.  The loader
+  attribute is the loader's name (Loader.getName()), not its class: that is
+  the key QueryOpinionService looks results up by.  ElfLoader drops a result
+  whose byte order differs from the ELF header's, so each byte order has its
+  own entry and the header picks between them.
 -->
 <opinions>
-  <constraint loader="ghidra.app.util.opinion.ElfLoader"
+  <constraint loader="Executable and Linking Format (ELF)"
               compilerSpecID="default">
     <constraint primary="140"
                 processor="C6000"
                 endian="little"
+                size="32"
+                variant="default"/>
+    <constraint primary="140"
+                processor="C6000"
+                endian="big"
                 size="32"
                 variant="default"/>
   </constraint>

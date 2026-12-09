@@ -236,6 +236,15 @@
 
 ### Fixed
 
+* A C6000 ELF (e_machine 140, `EM_TI_C6000`) gets the C6000 language without choosing it.
+  The loader opinion named `ghidra.app.util.opinion.ElfLoader`, but Ghidra looks opinions up
+  by the loader's name, `Executable and Linking Format (ELF)`, so it never matched: the
+  import dialog asked for a language and a headless import failed with "No load spec found"
+  unless `-processor` was given. It now names the loader and has an entry for each byte
+  order, so a big-endian ELF gets `C6000:BE:32:default` and a little-endian one
+  `C6000:LE:32:default`. `tools/verify.py` imports every ELF fixture through the opinion;
+  new fixture `elf-opinion`.
+
 * An instruction that a latched jump through a register and a latched call or return both land
   behind decompiles. The decompiler rejects a relative branch over a call or a return to the
   end of an instruction's p-code where an indirect jump comes earlier in it ("Bad relative

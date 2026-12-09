@@ -147,6 +147,7 @@ CORE = [
     case("analysis-float", "AnalysisFloat", "C6000_ANALYSIS_FLOAT_OK", "json"),
     case("fp-status-parity", "FpStatusParity", "C6000_FP_STATUS_PARITY_OK"),
     case("analysis-nonaligned", "AnalysisNonaligned", "C6000_ANALYSIS_NONALIGNED_OK"),
+    case("elf-opinion", "ElfOpinion", "C6000_ELF_OPINION_OK", None),
     case("elf-local-label", "ElfLocalLabel", "C6000_ELF_LOCAL_LABEL_OK", None, analysis=True),
     case("elf-asm-label", "ElfAsmLabel", "C6000_ELF_ASM_LABEL_OK", None, analysis=True),
     case("elf-compact", "ElfCompact", "C6000_ELF_COMPACT_OK", None, analysis=True),
@@ -156,8 +157,9 @@ CORE = [
     case("data-page-two", "DataPage", "C6000_DATA_PAGE_OK", None, ["none"], analysis=True),
     case("data-page-other", "DataPage", "C6000_DATA_PAGE_OK", None, ["none"], analysis=True),
 ]
-# Imported with Ghidra's ELF loader at the file's own addresses.
-ELF = {"elf-local-label", "elf-asm-label", "elf-compact", "elf-code-pointer", "elf-code-pointer-callp"}
+# Imported with Ghidra's ELF loader at the file's own addresses, in the language
+# data/languages/c6000.opinion picks.
+ELF = {"elf-opinion", "elf-local-label", "elf-asm-label", "elf-compact", "elf-code-pointer", "elf-code-pointer-callp"}
 GZF = {"upgrade-v1"}
 TI = [
     case("pipeline-store-tail", "PipelineStoreTail", "C6000_PIPELINE_STORE_TAIL_OK", "json", ["cases.json", "results.json"]),
@@ -327,8 +329,9 @@ def main():
                           else ["BinaryLoader", "-loader-baseAddr", "0x1000"])
                 command = [install / "support/analyzeHeadless", project, f"case-{index}",
                            "-import", image, "-loader", *loader,
-                           # A packed program carries its own language.
-                           *([] if fixture in GZF else ["-processor", f"C6000:{endian.upper()}:32:{variant}", "-cspec", "default"]),
+                           # A packed program carries its own language; an ELF gets it from the opinion.
+                           *([] if fixture in GZF or fixture in ELF
+                             else ["-processor", f"C6000:{endian.upper()}:32:{variant}", "-cspec", "default"]),
                            "-scriptPath", ROOT / "ghidra_scripts", "-deleteProject"]
                 if not analysis:
                     command += ["-noanalysis"]

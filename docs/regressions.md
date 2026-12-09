@@ -98,6 +98,13 @@ entries and non-word-aligned target values do not get over-filtered. Run with bo
 MVK/MVKL and MVKH descriptions (pp. 381, 383-385) and branch pipeline Table 4-11, not
 from observed disassembler output.
 
+`tests/fixtures/elf-opinion.py IMAGE [be]` writes the smallest C6000 ELF, one function
+`f: B.S2 B3 ; NOP 5` at 0x1000. Import it with `ElfLoader` and no `-processor`, then run
+`C6000ElfOpinionTest.java`: the program's language must be `C6000:LE:32:default` or
+`C6000:BE:32:default`, matching the header's `EI_DATA`, with the `default` compiler spec.
+Without a matching opinion the import fails with "No load spec found". The other ELF
+fixtures are imported the same way.
+
 `tests/fixtures/elf-local-label.py IMAGE [be]` writes a TI-style ELF whose code labels
 are local, size-0 `STT_FUNC` symbols, as `cl6x` emits them. Import it with `ElfLoader`
 and auto-analysis (no base address or entry script), then run
