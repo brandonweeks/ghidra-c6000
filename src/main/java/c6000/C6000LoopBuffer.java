@@ -761,7 +761,7 @@ public final class C6000LoopBuffer {
 	private static Instruction nextExecutable(Listing listing, Instruction current) {
 		Instruction next = listing.getInstructionAfter(current.getMinAddress());
 		Instruction previous = current;
-		while (next != null && next.getMnemonicString().equals("CPKT")) {
+		while (next != null && C6000CallAnalyzer.header(next)) {
 			if (!adjacent(previous, next)) {
 				throw new IllegalArgumentException("undecoded bytes after " + previous.getMinAddress());
 			}

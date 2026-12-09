@@ -35,6 +35,10 @@ a landing branch ends a multicycle NOP (SPRUFE8B 3.5, 4.2.6 B, NOP):
   1380 padpre     padret with ADDK || [A1] B B3: the return has an execute-packet prefix
   13c0 padfar     padtail whose window is followed by B to padpre's return: decoding the
                   window once padfar continues gives that return an incoming jump
+  1400 padhdr     padret with a fetch packet header (all 32-bit words) at 141c and the
+                  rest one word later, the jump retargeted to pad1 at 1434. The header
+                  sits in both windows: laid in the return's window it is _CPKT, which the
+                  jump's window must still skip, or the cut flips every pass
   Prepare also gives padcode's jump a stale analysis override and padshort's jump a
   user override: the first is removed, the second stands. The check also recovers
   copies of padret, padenter and padpre/padfar once, without analysis passes between.
@@ -90,12 +94,19 @@ WORDS = {
 # padentry: padret moved by 0x280, a whole number of fetch packets, so displacements hold.
 WORDS.update({a + 0x280: w for a, w in list(WORDS.items()) if 0x1000 <= a < 0x1040})
 
+# padhdr: padret through 0x1018, a header with no compact words, then the rest of padret.
+# The jump's displacement counts words from its fetch packet: 12 (pad1 at 0x1030) becomes 13.
+WORDS.update({a + 0x400: w for a, w in list(WORDS.items()) if 0x1000 <= a < 0x101C})
+WORDS.update({a + 0x404: w for a, w in list(WORDS.items()) if 0x101C <= a < 0x1040})
+WORDS[0x141C] = 0xE0000000
+WORDS[0x1404] = 0x80000690
+
 
 def main():
     if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and sys.argv[2] != "be"):
         raise SystemExit(__doc__)
     endian = ">" if len(sys.argv) == 3 else "<"
-    image = bytearray(0x400)
+    image = bytearray(0x500)
     for address, word in WORDS.items():
         struct.pack_into(endian + "I", image, address - 0x1000, word)
     Path(sys.argv[1]).write_bytes(image)

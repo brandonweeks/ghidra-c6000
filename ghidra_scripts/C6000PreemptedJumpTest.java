@@ -21,10 +21,10 @@ import ghidra.program.model.symbol.SourceType;
 
 public class C6000PreemptedJumpTest extends GhidraScript {
 	private static final long[] ENTRIES = { 0x1080L, 0x1000L, 0x10a0L, 0x1100L, 0x1140L,
-		0x1180L, 0x11c0L, 0x1200L, 0x1220L, 0x1280L, 0x1298L, 0x1300L, 0x1380L, 0x13c0L };
+		0x1180L, 0x11c0L, 0x1200L, 0x1220L, 0x1280L, 0x1298L, 0x1300L, 0x1380L, 0x13c0L, 0x1400L };
 	private static final String[] NAMES = { "callee", "padret", "padtail", "padcode",
 		"padother", "padwritten", "padshort", "padleak", "padcall", "padentry", "padinside", "padenter", "padpre",
-		"padfar" };
+		"padfar", "padhdr" };
 	private int checks;
 
 	@Override
@@ -41,12 +41,20 @@ public class C6000PreemptedJumpTest extends GhidraScript {
 			override(0x11c4L, SourceType.USER_DEFINED);
 			return;
 		}
+		// Analysis stopped at a fixed point: one more recovery changes nothing.
+		var again = C6000DelaySlots.recover(currentProgram, monitor, new ghidra.app.util.importer.MessageLog());
+		if (!again.isEmpty()) throw new AssertionError("recovery after analysis repaired " + again);
+		checks++;
 		// The jump continues into its window; the return's window ends where the jump lands.
 		continues(0x1004L, 0x1008L, 0x1030L);
 		window(0x100cL, 4, FlowOverride.RETURN);
 		// The fall-through return now owns the NOPs the jump targeted.
 		window(0x1024L, 3, FlowOverride.RETURN);
 		returns(0x1000L, "0x111", "0x333");
+		// padhdr: the same, with a fetch packet header in both windows.
+		continues(0x1404L, 0x1408L, 0x1434L);
+		window(0x1428L, 3, FlowOverride.RETURN);
+		returns(0x1400L, "0x111", "0x333");
 		// No fall-through: the window is decoded once the jump continues.
 		continues(0x10a0L, 0x10a4L, 0x10bcL);
 		window(0x10a8L, 3, FlowOverride.RETURN);

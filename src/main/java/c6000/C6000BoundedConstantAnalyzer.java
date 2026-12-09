@@ -121,7 +121,7 @@ public class C6000BoundedConstantAnalyzer extends ConstantPropagationAnalyzer {
 			.getInstructionBefore(instruction.getAddress());
 		if (previous == null || !previous.getMaxAddress().next().equals(instruction.getAddress())) return null;
 		// A fetch header is metadata, not an execute packet or a register write.
-		return previous.getMnemonicString().equals("CPKT") ? previousAdjacent(previous) : previous;
+		return C6000CallAnalyzer.header(previous) ? previousAdjacent(previous) : previous;
 	}
 
 	private static boolean hasFlowEntry(Instruction instruction) {

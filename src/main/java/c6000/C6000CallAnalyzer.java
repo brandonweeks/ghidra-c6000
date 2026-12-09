@@ -630,7 +630,7 @@ public class C6000CallAnalyzer extends AbstractAnalyzer {
 				Instruction insn;
 				try {
 					insn = decode(at.getNewAddress(start));
-					if (insn != null && insn.getMnemonicString().equals("CPKT")) insn = next(insn);
+					if (insn != null && header(insn)) insn = next(insn);
 					while (insn != null && insn.getMinAddress().compareTo(at) < 0) {
 						before.add(insn);
 						insn = next(insn);
@@ -939,7 +939,7 @@ public class C6000CallAnalyzer extends AbstractAnalyzer {
 
 		private Instruction next(Instruction current) {
 			Instruction next = decode(current.getMaxAddress().next());
-			while (next != null && next.getMnemonicString().equals("CPKT")) {
+			while (next != null && header(next)) {
 				next = decode(next.getMaxAddress().next());
 			}
 			return next;
@@ -1087,6 +1087,14 @@ public class C6000CallAnalyzer extends AbstractAnalyzer {
 		catch (NumberFormatException | NullPointerException e) {
 			return 0;
 		}
+	}
+
+	/**
+	 * A fetch packet header. In a laid delay window it carries the slot's
+	 * {@code _} marker ({@code _CPKT}), so compare the base name.
+	 */
+	static boolean header(Instruction insn) {
+		return baseName(insn).equals("CPKT");
 	}
 
 	/** Mnemonic without a predicate prefix or the compact underscore marker. */
