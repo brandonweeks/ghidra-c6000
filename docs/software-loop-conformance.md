@@ -56,6 +56,18 @@ decoded loop bodies in an imported program. These helpers report issue order and
 loop-control state; instruction writeback and handler entry remain the executor's
 responsibility.
 
+## Executing a loop
+
+`C6000LoopExecutor.execute(program, state, sploopAddress, maxCycles)` runs the loop on a
+`PcodeExecutorState<byte[]>`, starting with the SPLOOP execute packet. It replays the schedule
+above and runs every issued instruction's p-code: all instructions of a cycle read the state as
+the cycle began, and each register write lands at its `C6000InstructionTiming` phase (a load's
+data at E5, its address update at E1). From the post-body window on, it fetches the program
+packets after SPKERNEL, with their NOP cycles, and overlays them on the epilog. Execution ends
+when a branch from those packets lands; writes still in flight are then completed. ILC follows
+the schedule's counter. Items 1 and 2 below are covered this way for normal completion; the
+rest, and predicated SPLOOP/SPLOOPD, are refused or out of scope.
+
 ## Remaining emulator state
 
 1. **Program counter and execute packets.** The caller must choose the

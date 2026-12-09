@@ -239,6 +239,13 @@ mnemonic of three decoded `cl6x` 8.3.15 words (ADD, B, NOP) and of predicated, c
 unit-suffixed spellings, and one instruction of each latency, DP result phase and
 functional-unit occupancy class against its SPRUFE8B contract (4.2.1-4.2.16).
 
+`C6000LoopExecutorTest.java` executes the 40 loops of `tests/fixtures/pipeline-loop.py` with
+`C6000LoopExecutor`: SPLOOP, SPLOOPD and SPLOOPW at intervals 1 to 14, the buffered float
+pipeline and the word copy whose return issues in the epilog. It checks the registers, memory
+and, where the fixture gives one, the cycle count the exact compiler reaches for the same
+code. The loop-buffer model and the compiler are separate implementations of SPRUFE8B
+chapter 7, so the case also checks them against each other.
+
 `tests/fixtures/compact-memory.py IMAGE CASES.json [be]` and
 `C6000CompactMemoryTest.java CASES.json` execute 960 native instruction checks
 and 960 exact-schedule checks per endian mode. They cover compact offset,

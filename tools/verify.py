@@ -99,6 +99,7 @@ CORE = [
     case("pipeline-dp-arithmetic", "PipelineDp", "C6000_PIPELINE_DP_OK", "json"),
     case("pipeline-dp-read-timing", "PipelineDp", "C6000_PIPELINE_DP_OK", "json", ["cases.json", "decompile"]),
     case("pipeline-loop", "PipelineDp", "C6000_PIPELINE_DP_OK", "json", ["cases.json", "decompile"]),
+    case("pipeline-loop", "LoopExecutor", "C6000_LOOP_EXECUTOR_OK", "json"),
     case("loop-counter-proof", "LoopCounterProof", "C6000_LOOP_COUNTER_PROOF_OK", "json"),
     case("pipeline-counter-branch", "PipelineCounterBranch", "C6000_PIPELINE_COUNTER_BRANCH_OK", "json"),
     case("pipeline-bnop", "PipelineBnop", "C6000_PIPELINE_BNOP_OK", "json"),

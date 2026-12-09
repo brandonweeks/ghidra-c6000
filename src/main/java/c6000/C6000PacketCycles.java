@@ -1,0 +1,331 @@
+/* ###
+ * Copyright 2026 ghidra-c6000 contributors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ */
+package c6000;
+
+import java.math.BigInteger;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.stream.Stream;
+
+import ghidra.app.plugin.processors.sleigh.SleighLanguage;
+import ghidra.app.util.PseudoInstruction;
+import ghidra.pcode.exec.BytesPcodeExecutorState;
+import ghidra.pcode.exec.PcodeArithmetic;
+import ghidra.pcode.exec.PcodeArithmetic.Purpose;
+import ghidra.pcode.exec.PcodeExecutor;
+import ghidra.pcode.exec.PcodeExecutorState;
+import ghidra.pcode.exec.PcodeExecutorStatePiece;
+import ghidra.pcode.exec.PcodeExecutorStatePiece.Reason;
+import ghidra.pcode.exec.PcodeFrame;
+import ghidra.pcode.exec.PcodeStateCallbacks;
+import ghidra.pcode.exec.PcodeUseropLibrary;
+import ghidra.program.model.address.Address;
+import ghidra.program.model.address.AddressSpace;
+import ghidra.program.model.lang.Language;
+import ghidra.program.model.lang.ProcessorContextImpl;
+import ghidra.program.model.lang.Register;
+import ghidra.program.model.lang.RegisterValue;
+import ghidra.program.model.listing.Instruction;
+import ghidra.program.model.listing.Program;
+import ghidra.program.model.mem.DumbMemBufferImpl;
+import ghidra.program.model.mem.MemBuffer;
+import ghidra.program.model.pcode.PcodeOp;
+
+/**
+ * Concrete execution of C6000 execute packets with their write latencies.
+ *
+ * <p>Every instruction issued in a cycle reads the state as it was when the cycle began. Its
+ * register writes are held back and land at the end of the cycle its
+ * {@link C6000InstructionTiming} phase names: phase 1 at the end of the issue cycle, a load's
+ * data at phase 5 while its address update lands at phase 1, a DP pair's high word one phase
+ * after its low word (SPRUFE8B 4.2). Memory reads and writes happen at issue. Their order
+ * against each other is the order the hardware gives them, because loads and stores reach
+ * memory in the same phase. A branch to program memory lands five cycles after the cycle
+ * that issued it (3.5).
+ */
+final class C6000PacketCycles {
+	private static final Set<String> LOOP_CONTROL = Set.of("c6000_sploop", "c6000_sploopd",
+		"c6000_sploopw", "c6000_spkernel", "c6000_spmask");
+	// SPRUFE8B 4.2.7--4.2.16: these read operand words after E1.
+	private static final Set<String> LATE_READS = Set.of("ADDDP", "SUBDP", "CMPEQDP", "CMPLTDP",
+		"CMPGTDP", "MPYSPDP", "MPYDP");
+
+	private record Write(byte value, int op, long output, int size) { }
+	private record Commit(long offset, byte value) { }
+
+	private final Program program;
+	private final SleighLanguage language;
+	private final PcodeExecutorState<byte[]> state;
+	private final PcodeArithmetic<byte[]> arithmetic;
+	private final AddressSpace registers;
+	private final TreeMap<Integer, List<Commit>> commits = new TreeMap<>();
+	private final Map<Address, PcodeOp[]> code = new HashMap<>();
+	private int now;
+	private int landingCycle = -1;
+	private Address landingTarget;
+
+	C6000PacketCycles(Program program, PcodeExecutorState<byte[]> state) {
+		this.program = program;
+		this.language = (SleighLanguage) program.getLanguage();
+		this.state = state;
+		this.arithmetic = state.getArithmetic();
+		this.registers = language.getAddressFactory().getRegisterSpace();
+	}
+
+	PcodeExecutorState<byte[]> state() { return state; }
+
+	/** The cycle that issues next. */
+	int now() { return now; }
+
+	/** Whether a branch lands in the cycle that issues next: its target is fetched instead. */
+	boolean landing() { return landingCycle == now; }
+
+	Address landingTarget() { return landingTarget; }
+
+	void set(Register register, long value) {
+		state.setVar(register, arithmetic.fromConst(value, register.getMinimumByteSize()));
+	}
+
+	/**
+	 * Issue instructions in the current cycle. Buffered instructions are those a loop buffer
+	 * issues: they may not branch.
+	 */
+	void issue(List<Instruction> instructions, boolean buffered) {
+		for (Instruction instruction : instructions) execute(instruction, buffered);
+	}
+
+	/** Land the writes due in this cycle and move to the next. */
+	void endCycle() {
+		List<Commit> due = commits.remove(now);
+		if (due != null) for (Commit commit : due) land(commit);
+		now++;
+	}
+
+	/** Land every write still in flight, in cycle order. */
+	void drain() {
+		while (!commits.isEmpty()) for (Commit commit : commits.pollFirstEntry().getValue()) land(commit);
+	}
+
+	private void land(Commit commit) {
+		state.setVar(registers, commit.offset, 1, false, new byte[] { commit.value });
+	}
+
+	private void execute(Instruction listed, boolean buffered) {
+		String name = C6000InstructionTiming.baseMnemonic(listed);
+		if (LATE_READS.contains(name)) {
+			throw new UnsupportedOperationException(name + " reads operands after E1 at " + listed.getAddress());
+		}
+		var contract = C6000InstructionTiming.latency(name);
+		if (contract.isEmpty()) {
+			throw new UnsupportedOperationException("no timing contract for " + name + " at " + listed.getAddress());
+		}
+		int latency = contract.getAsInt();
+		PcodeOp[] ops = code.computeIfAbsent(listed.getAddress(), this::hardwarePcode);
+		boolean memory = C6000InstructionTiming.isLoad(name) || C6000InstructionTiming.isStore(name);
+		Set<Integer> loaded = memory ? C6000MemoryWritePhases.loadWrites(ops) : Set.of();
+
+		Overlay overlay = new Overlay();
+		Exec exec = new Exec(overlay, listed, buffered);
+		PcodeFrame frame = exec.begin(Arrays.asList(ops),
+			PcodeUseropLibrary.<byte[]> nil().getSymbols(language));
+		int steps = 0;
+		while (!frame.isFinished()) {
+			if (++steps > 100_000) throw new IllegalStateException("p-code step bound at " + listed.getAddress());
+			overlay.op = frame.index();
+			overlay.current = ops[frame.index()];
+			exec.step(frame, PcodeUseropLibrary.nil());
+		}
+
+		boolean bigEndian = language.isBigEndian();
+		var phase = C6000InstructionTiming.resultPhase(name);
+		for (var entry : overlay.writes.entrySet()) {
+			long offset = entry.getKey();
+			Write write = entry.getValue();
+			int at;
+			if (memory) {
+				at = loaded.contains(write.op) ? 5 : 1;
+			}
+			else {
+				Register register = language.getRegister(registers.getAddress(write.output), write.size);
+				String written = register == null ? "" : register.getName();
+				boolean flags = (Set.of("FADCR", "FAUCR", "FMCR").contains(written) && !name.equals("MVC")) ||
+					(Set.of("ABS", "SAT").contains(name) && Set.of("CSR", "SSR").contains(written));
+				at = name.equals("SAT") && !flags ? 1 : latency;
+				if (phase.isPresent()) at = phase.getAsInt();
+				if (write.size == 8 && C6000InstructionTiming.splitsPairWrite(name)) {
+					long high = write.output + (bigEndian ? 0 : 4);
+					if (offset >= high && offset < high + 4) at++;
+				}
+			}
+			if (at < 1) continue;
+			commits.computeIfAbsent(now + at - 1, k -> new ArrayList<>()).add(new Commit(offset, write.value));
+		}
+	}
+
+	/** The instruction without packet staging or a proven delay window: the hardware's p-code. */
+	private PcodeOp[] hardwarePcode(Address at) {
+		try {
+			var context = new ProcessorContextImpl(language);
+			var value = program.getProgramContext().getRegisterValue(language.getContextBaseRegister(), at);
+			if (value != null) context.setRegisterValue(value);
+			setContext(context, "c_flow_delay", 0);
+			setContext(context, "c_schedule_entry", 0);
+			setContext(context, "c_branch_terminal", 1);
+			C6000PacketStagingAnalyzer.unstage(program, context);
+			MemBuffer bytes = new DumbMemBufferImpl(program.getMemory(), at);
+			var prototype = language.parse(bytes, context, false);
+			return new PseudoInstruction(program, at, prototype, bytes, context).getPcode();
+		}
+		catch (Exception e) {
+			throw new IllegalStateException("cannot decode " + at, e);
+		}
+	}
+
+	private void setContext(ProcessorContextImpl context, String name, int value) {
+		Register register = program.getRegister(name);
+		if (register != null) context.setRegisterValue(new RegisterValue(register, BigInteger.valueOf(value)));
+	}
+
+	/** Executes one instruction's p-code; program branches become pending landings. */
+	private final class Exec extends PcodeExecutor<byte[]> {
+		private final Instruction instruction;
+		private final boolean buffered;
+
+		Exec(Overlay overlay, Instruction instruction, boolean buffered) {
+			super(C6000PacketCycles.this.language, C6000PacketCycles.this.arithmetic, overlay, Reason.EXECUTE_READ);
+			this.instruction = instruction;
+			this.buffered = buffered;
+		}
+
+		@Override
+		public void executeBranch(PcodeOp op, PcodeFrame frame) {
+			if (op.getInput(0).isConstant()) super.executeBranch(op, frame);
+			else take(op.getInput(0).getAddress(), frame);
+		}
+
+		@Override
+		public void executeConditionalBranch(PcodeOp op, PcodeFrame frame) {
+			if (op.getInput(0).isConstant()) {
+				super.executeConditionalBranch(op, frame);
+				return;
+			}
+			if (arithmetic.isTrue(state.getVar(op.getInput(1), reason), Purpose.CONDITION)) {
+				take(op.getInput(0).getAddress(), frame);
+			}
+		}
+
+		@Override
+		public void executeIndirectBranch(PcodeOp op, PcodeFrame frame) { indirect(op, frame); }
+
+		@Override
+		public void executeReturn(PcodeOp op, PcodeFrame frame) { indirect(op, frame); }
+
+		@Override
+		public void executeIndirectCall(PcodeOp op, PcodeFrame frame) { indirect(op, frame); }
+
+		@Override
+		public void executeCall(PcodeOp op, PcodeFrame frame, PcodeUseropLibrary<byte[]> library) {
+			take(op.getInput(0).getAddress(), frame);
+		}
+
+		@Override
+		public void executeCallother(PcodeOp op, PcodeFrame frame, PcodeUseropLibrary<byte[]> library) {
+			String name = language.getUserDefinedOpName(getCallotherOpNumber(op));
+			// Loop-buffer commands: the loop executor applies them to the schedule.
+			if (!LOOP_CONTROL.contains(name)) {
+				throw new UnsupportedOperationException(name + " at " + instruction.getAddress());
+			}
+		}
+
+		private void indirect(PcodeOp op, PcodeFrame frame) {
+			long target = arithmetic.toLong(state.getVar(op.getInput(0), reason), Purpose.BRANCH);
+			take(instruction.getAddress().getNewAddress(target), frame);
+		}
+
+		private void take(Address target, PcodeFrame frame) {
+			frame.finishAsBranch();
+			// A predicated branch not taken leaves its instruction through inst_next.
+			if (target.equals(instruction.getMaxAddress().next())) return;
+			if (buffered) throw new UnsupportedOperationException("branch from the loop buffer at " + instruction.getAddress());
+			if (landingCycle > now) throw new UnsupportedOperationException("branch in the delay slots of a branch at " + instruction.getAddress());
+			landingCycle = now + 6;
+			landingTarget = target;
+		}
+	}
+
+	/**
+	 * The instruction's view: register reads see the cycle's starting state and the
+	 * instruction's own earlier writes; register writes are kept for their phase; memory goes
+	 * to the state; unique space is private.
+	 */
+	private final class Overlay implements PcodeExecutorState<byte[]> {
+		final Map<Long, Write> writes = new LinkedHashMap<>();
+		final BytesPcodeExecutorState unique = new BytesPcodeExecutorState(language, PcodeStateCallbacks.NONE);
+		int op;
+		PcodeOp current;
+
+		private long offset(byte[] offset) { return arithmetic.toLong(offset, Purpose.OTHER); }
+
+		@Override public Language getLanguage() { return language; }
+		@Override public PcodeArithmetic<byte[]> getArithmetic() { return arithmetic; }
+		@Override public Stream<PcodeExecutorStatePiece<?, ?>> streamPieces() { return Stream.of(this); }
+		@Override public PcodeExecutorState<byte[]> fork(PcodeStateCallbacks callbacks) { throw new UnsupportedOperationException(); }
+		@Override public Map<Register, byte[]> getRegisterValues() { return state.getRegisterValues(); }
+		@Override public MemBuffer getConcreteBuffer(Address address, Purpose purpose) { return state.getConcreteBuffer(address, purpose); }
+		@Override public void clear() { throw new UnsupportedOperationException(); }
+
+		@Override
+		public void setVar(AddressSpace space, byte[] offset, int size, boolean quantize, byte[] value) {
+			setVarInternal(space, offset, size, value);
+		}
+
+		@Override
+		public void setVarInternal(AddressSpace space, byte[] offset, int size, byte[] value) {
+			if (space.isUniqueSpace()) {
+				unique.setVarInternal(space, offset, size, value);
+			}
+			else if (space.isRegisterSpace()) {
+				long at = offset(offset);
+				var output = current == null ? null : current.getOutput();
+				for (int k = 0; k < size; k++) {
+					writes.put(at + k, new Write(value[k], op, output == null ? at : output.getOffset(),
+						output == null ? size : output.getSize()));
+				}
+			}
+			else {
+				state.setVar(space, offset, size, false, value);
+			}
+		}
+
+		@Override
+		public byte[] getVar(AddressSpace space, byte[] offset, int size, boolean quantize, Reason reason) {
+			return getVarInternal(space, offset, size, reason);
+		}
+
+		@Override
+		public byte[] getVarInternal(AddressSpace space, byte[] offset, int size, Reason reason) {
+			if (space.isUniqueSpace()) return unique.getVarInternal(space, offset, size, reason);
+			if (!space.isRegisterSpace()) return state.getVar(space, offset, size, false, reason);
+			long at = offset(offset);
+			byte[] value = state.getVar(space, at, size, false, reason).clone();
+			for (int k = 0; k < size; k++) {
+				Write write = writes.get(at + k);
+				if (write != null) value[k] = write.value;
+			}
+			return value;
+		}
+	}
+}

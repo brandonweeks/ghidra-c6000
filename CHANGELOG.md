@@ -137,6 +137,14 @@
 
 ### Added
 
+* `C6000LoopExecutor` executes a software-pipelined loop on a concrete p-code state. The
+  `C6000LoopBuffer` schedule says what issues in each cycle; each instruction runs its own
+  p-code, all instructions of a cycle read before any writes, and each register write lands at
+  its `C6000InstructionTiming` phase. Program packets after SPKERNEL are fetched in the
+  schedule's post-body window and overlaid on the epilog, until a branch they issue lands.
+  Not yet: interrupts, predicated SPLOOP/SPLOOPD, reload, and DP operations that read
+  operands after E1. New check `C6000LoopExecutorTest` on the `pipeline-loop` fixture.
+
 * `C6000InstructionTiming` makes the exact schedules' per-instruction timing public: base
   mnemonic, result latency, DP pair result phases, functional-unit occupancy and the MVC and
   loop-buffer special cases, as `C6000PipelineCompiler` used them privately. Code that executes
