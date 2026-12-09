@@ -317,6 +317,15 @@ final class C6000PacketCycles {
 		}
 	}
 
+	/** Whether the instruction's predicate, read as the cycle began, holds (SPRUFE8B 3.7). */
+	private boolean predicateTrue(Instruction instruction) {
+		var predicate = java.util.regex.Pattern.compile("\\[(!?)([AB][012])\\]").matcher(instruction.getMnemonicString());
+		if (!predicate.find()) return true;
+		Register register = program.getRegister(predicate.group(2));
+		boolean nonzero = arithmetic.isTrue(state.getVar(register, Reason.EXECUTE_READ), Purpose.CONDITION);
+		return predicate.group(1).isEmpty() == nonzero;
+	}
+
 	/**
 	 * The instruction at {@code at} as the hardware executes it: decode fields from the bytes
 	 * of its fetch packet, without packet staging or a proven delay window. It need not be
@@ -435,8 +444,13 @@ final class C6000PacketCycles {
 
 		private void take(Address target, PcodeFrame frame) {
 			frame.finishAsBranch();
-			// A predicated branch not taken leaves its instruction through inst_next.
-			if (target.equals(instruction.getMaxAddress().next())) return;
+			// A predicated branch not taken leaves its instruction through inst_next. A branch
+			// taken to the next address, its own target, is still a branch: it lands after its
+			// delay slots, over any branch already in flight.
+			if (target.equals(instruction.getMaxAddress().next()) &&
+				!(Arrays.asList(instruction.getFlows()).contains(target) && predicateTrue(instruction))) {
+				return;
+			}
 			if (buffered) throw new UnsupportedOperationException("branch from the loop buffer at " + instruction.getAddress());
 			// A branch may issue in another's delay slots; two cannot land together.
 			if (landings.putIfAbsent(now + 6, target) != null) {

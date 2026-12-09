@@ -246,11 +246,11 @@ and, where the fixture gives one, the cycle count the exact compiler reaches for
 code. The loop-buffer model and the compiler are separate implementations of SPRUFE8B
 chapter 7, so the case also checks them against each other.
 
-`C6000PacketExecutorTest.java` executes the functions of nineteen fixtures with
+`C6000PacketExecutorTest.java` executes the functions of twenty fixtures with
 `C6000PacketExecutor` (`docs/packet-execution.md`): the exact-schedule fixtures
 `pipeline-loop`, `-counter-branch`, `-pointer-branch`, `-predicated-return`, `-load-alias`,
 `-mpyli`, `-rotl`, `-bnop`, `-sat`, `-andn`, `-pack`, `-scalar-ops`, `-predicated-collision`,
-`-dp`, `-dp-arithmetic`, `-dp-read-timing` and `-c67x`, and `packet-callp` and `packet-c64x`.
+`-dp`, `-dp-arithmetic`, `-dp-read-timing` and `-c67x`, and `packet-callp`, `packet-c64x` and `packet-branch-next`.
 Each function must reach the registers, memory, program counter and cycle count the exact
 compiler reaches; rows the compiler refuses are skipped. Presets that a fixture's own test
 applies (AMR, CSR, seeded memory) are script arguments. `packet-c64x` pins the new C64x+

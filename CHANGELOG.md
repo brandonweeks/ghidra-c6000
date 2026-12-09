@@ -281,6 +281,13 @@
 
 ### Fixed
 
+* `C6000PacketExecutor` takes a branch whose target is its own next address. A predicated
+  branch not taken leaves its p-code through `inst_next` too, so any transfer there was
+  treated as not taken; the branch then never landed, and a loop the FREON DSP leaves this
+  way, with the exit issued in the loop branch's delay slots, did not end. Now such a
+  transfer is a branch when the address is one of the instruction's flows and its predicate,
+  read as the cycle began, holds. New fixture `packet-branch-next`.
+
 * `C6000PacketExecutor` links a CALLP to the execute packet after its own, past its parallel
   companions. Without a proven delay window the decoded link is the next instruction, so the
   companions ran again on return. New fixture `packet-callp`.
