@@ -281,6 +281,13 @@
 
 ### Fixed
 
+* `C6000LoopBuffer` lays out a predicated protected load in an SPLOOP body with its four NOP
+  cycles, as the exact compiler and the packet executor count it, instead of refusing the
+  loop as untimed. The NOP cycles of a masked protected load always execute (SPRUFE8B
+  7.7.3.3), and an SPLOOPW whose condition is set in its last loading stage needs dynlen a
+  multiple of ii (7.10.3): the FREON DSP's SPLOOPW 9 body is 18 cycles only with them. New
+  fixture `packet-protected-sploopw`.
+
 * `C6000PacketExecutor` takes a branch whose target is its own next address. A predicated
   branch not taken leaves its p-code through `inst_next` too, so any transfer there was
   treated as not taken; the branch then never landed, and a loop the FREON DSP leaves this

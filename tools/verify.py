@@ -103,6 +103,7 @@ CORE = [
     case("packet-callp", "PacketExecutor", "C6000_PACKET_EXECUTOR_OK", "json"),
     case("packet-c64x", "PacketExecutor", "C6000_PACKET_EXECUTOR_OK", "json"),
     case("packet-branch-next", "PacketExecutor", "C6000_PACKET_EXECUTOR_OK", "json"),
+    case("packet-protected-sploopw", "PacketExecutor", "C6000_PACKET_EXECUTOR_OK", "json"),
     case("pipeline-loop", "PacketExecutor", "C6000_PACKET_EXECUTOR_OK", "json"),
     case("pipeline-counter-branch", "PacketExecutor", "C6000_PACKET_EXECUTOR_OK", "json"),
     case("pipeline-pointer-branch", "PacketExecutor", "C6000_PACKET_EXECUTOR_OK", "json"),

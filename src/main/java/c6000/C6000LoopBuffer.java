@@ -710,6 +710,11 @@ public final class C6000LoopBuffer {
 	private static int instructionCycles(Program program, Instruction insn) throws MemoryAccessException {
 		String name = C6000CallAnalyzer.baseName(insn);
 		if (name.startsWith("SPLOOP") || name.startsWith("SPKERNEL") || name.startsWith("SPMASK")) return 1;
+		// A body is laid out in cycles as it loads, whatever the predicates. The NOP cycles of
+		// a protected load are executed even when it is masked (SPRUFE8B 7.7.3.3), and a
+		// predicated one keeps them too: an SPLOOPW whose condition is set in its last loading
+		// stage needs dynlen a multiple of ii (7.10.3), which TI's code meets only with them.
+		if (C6000ExecutionPackets.protectedLoad(program, insn)) return 5;
 		Integer cycles = C6000ExecutionPackets.cycles(program, insn);
 		if (cycles == null) throw new IllegalArgumentException("untimed instruction in a loop body at " + insn.getMinAddress());
 		return cycles;
