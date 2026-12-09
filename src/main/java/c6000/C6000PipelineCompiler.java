@@ -272,7 +272,7 @@ public final class C6000PipelineCompiler {
         if(packet.size()==8)for(var instruction:packet)if(C6000PacketContext.physicalDecodeFields(program,instruction.getAddress()).get("c_hdrpkt")==1)throw fail("caller-entry eight-instruction header-based execute packet");
         Set<String> actual=new TreeSet<>();if(idle==0)for(var instruction:packet){String name=base(instruction);
             if(instruction.getMnemonicString().contains("["))throw fail("caller-entry conditional E1 inventory requires a path proof");
-            if(!SINGLE.contains(name)&&!Set.of("NOP","B","BNOP","ADDKPC").contains(name))throw fail("caller-entry unsupported E1 inventory instruction "+instruction);
+            if(!C6000InstructionTiming.isSingleCycle(name)&&!Set.of("NOP","B","BNOP","ADDKPC").contains(name))throw fail("caller-entry unsupported E1 inventory instruction "+instruction);
             for(var operation:instruction.getPcode()){var output=operation.getOutput();if(output==null||!output.isRegister())continue;
                 for(String bank:List.of("A","B"))for(int index=0;index<32;index++){var register=program.getRegister(bank+index);long offset=register.getAddress().getOffset();if(output.getOffset()<offset+4&&offset<output.getOffset()+output.getSize())actual.add(register.getName());}
             }
@@ -472,14 +472,6 @@ public final class C6000PipelineCompiler {
     private final Map<Integer,String> stallLabels=new LinkedHashMap<>();
     private final boolean crossPathStalls;
     private TaskMonitor monitor=TaskMonitor.DUMMY;
-    // SPRUFE8B ANDN pp.145-146: .L/.S/.D read both inputs and write dst in E1.
-    // SPRUFE8B PACK2 pp.397-398 / PACKL4 pp.407-408: E1 source reads and dst write.
-    // SPRUFE8B ADDU pp.135-136, SUBC pp.539-540, SUBU pp.546-547, RCPSP pp.411-412, RSQRSP pp.420-421; SSHL p.493, SHR2 p.453,
-    // CMPEQ2 p.179, PACKHL2 p.403 (SPRUFE8B 4.2.1): single-cycle.
-    private static final Set<String> SINGLE=Set.of("ADD","ADDK","ADDAW","ADDAD","ADDAH","ADDAB","SUBAW","SUBAH","SUBAB","SUB","AND","ANDN","OR","XOR","NOT","MV","MVK","MVKH","MVKL","MVKLH","SHL","SHR","SHRU","EXT","EXTU","SET","CLR","CMPEQ","CMPGT","CMPLT","CMPEQSP","CMPGTSP","CMPLTSP","CMPGTU","CMPLTU","ZERO","NEG","ABS","NORM","LMBD","ABSSP","DINT","RINT","PACK2","PACKL4","ADDU","SUBU","SUBC","RCPSP","RSQRSP",
-        "SSHL","SHR2","CMPEQ2","PACKHL2");
-    // SPRUFE8B MPYH..MPYLUHS pp.320-350: Multiply (16 x 16), E1 reads, dst in E2.
-    private static final Set<String> MULTIPLY16=Set.of("MPY","MPYSU","MPYU","MPYUS","MPYH","MPYHU","MPYHUS","MPYHSU","MPYHL","MPYHLU","MPYHULS","MPYHSLU","MPYLH","MPYLHU","MPYLUHS","MPYLSHU");
 
     public C6000PipelineCompiler(Program p,Function f){
         this(p,f,Set.of());
@@ -574,12 +566,7 @@ public final class C6000PipelineCompiler {
     }
 
     private static String base(Instruction i){
-        String n=i.getMnemonicString().trim();
-        int j=n.indexOf(']');
-        if(n.startsWith("[")&&j>=0)n=n.substring(j+1).trim();
-        if(n.startsWith("_"))n=n.substring(1).trim();
-        int dot=n.indexOf('.');
-        return dot<0?n:n.substring(0,dot);
+        return C6000InstructionTiming.baseMnemonic(i);
     }
 
     private Insn decode(long pc)throws Exception{
@@ -610,36 +597,19 @@ public final class C6000PipelineCompiler {
         var ins=new PseudoInstruction(program,at,prototype,memory,context);
         if(strictScope()){if(ins.getLength()!=physicalLength)throw fail("closed-call decoder width conflicts with physical fetch layout at "+at);validateClosedInstruction(ins);}
         String name=base(ins);
-        boolean load=name.startsWith("LD"),store=name.startsWith("ST");
-        int latency;
-        if(name.equals("CPKT"))latency=0;
-        else if(load)latency=5;
-        else if(store)latency=3;
-        // SPRUFE8B MPYLI pp.344--345: E1 reads, simultaneous pair write E4, .M use E1.
-        // SPRUFE8B INTSPU p.278: four-cycle, dst in E4; MPY32, MPY32SU, MPY32U and
-        // MPY32US pp.369-373, DOTP2 p.235 and DOTPU4 p.252 likewise (SPRUFE8B 4.2.8).
-        else if(Set.of("MPYLI","ADDSP","SUBSP","MPYSP","MVD","DPSP","DPINT","DPTRUNC","INTSP","INTSPU","SPINT","SPTRUNC",
-                "MPY32","MPY32U","MPY32SU","MPY32US","DOTP2","DOTPU4").contains(name))latency=4;
-        // SPRUFE8B ROTL pipeline, pp.414--415: both sources in E1, dst in E2.
-        else if(MULTIPLY16.contains(name)||Set.of("ROTL","SPDP","ABSDP","RCPDP","RSQRDP","CMPEQDP","CMPLTDP","CMPGTDP").contains(name))latency=2;
-        else if(Set.of("ADDDP","SUBDP","MPYSPDP").contains(name))latency=7;
-        else if(Set.of("INTDP","INTDPU","MPYSP2DP").contains(name))latency=5;
-        else if(name.equals("MPYDP"))latency=10;
-        else if(name.equals("MVC")){
-            latency=1;
-            Set<String> ordinary=Set.of("AMR","CSR","FADCR","FAUCR","FMCR","ILC","RILC","TSR");
+        boolean load=C6000InstructionTiming.isLoad(name),store=C6000InstructionTiming.isStore(name);
+        var contract=C6000InstructionTiming.latency(name);
+        if(contract.isEmpty())throw fail("unimplemented phase contract "+ins+" at "+at);
+        int latency=contract.getAsInt();
+        if(name.equals("MVC")){
             for(int operand=0;operand<ins.getNumOperands();operand++) {
                 for(Object object:ins.getOpObjects(operand)) if(object instanceof Register register) {
                     String registerName=register.getName();
-                    if(!registerName.matches("[AB]([0-9]|[12][0-9]|3[01])")&&!ordinary.contains(registerName))                         throw fail("unimplemented control-register phase contract at "+at+": "+registerName);
+                    if(!registerName.matches("[AB]([0-9]|[12][0-9]|3[01])")&&!C6000InstructionTiming.isOrdinaryMvcControlRegister(registerName))                         throw fail("unimplemented control-register phase contract at "+at+": "+registerName);
                 }
             }
         }
-        // SPRUFE8B SAT p.437, Table 2-9 (CSR.SAT), 2.9.13 (SSR): E1 read and dst write, saturation flags one cycle later.
-        else if(name.equals("SAT"))latency=2;
-        else if(SINGLE.contains(name)||Set.of("NOP","B","BNOP","BDEC","BPOS","CALLP","ADDKPC","SPLOOP","SPLOOPD","SPLOOPW","SPMASK","SPKERNEL").contains(name))latency=1;
-        else throw fail("unimplemented phase contract "+ins+" at "+at);
-        var raw=Set.of("SPLOOP","SPLOOPD","SPLOOPW","SPMASK","SPKERNEL").contains(name)?new PcodeOp[0]:ins.getPcode(false);
+        var raw=C6000InstructionTiming.isLoopBufferControl(name)?new PcodeOp[0]:ins.getPcode(false);
         if(name.equals("CALLP")){
             long next;try{next=ins.getMaxAddress().getOffset()+1+C6000ExecutionPackets.parallelBytes(program,at);}
             catch(ghidra.program.model.mem.MemoryAccessException invalid){throw fail("CALLP invalid execute packet: "+invalid.getMessage());}
@@ -700,11 +670,9 @@ public final class C6000PipelineCompiler {
         for(var d:destinations.values()){
             int phase=d.phase();
             if(load||store)phase=d.phase();
-            if(Set.of("SPDP","ABSDP","RCPDP","RSQRDP").contains(name))phase=1;
-            if(Set.of("ADDDP","SUBDP","MPYSPDP").contains(name))phase=6;
-            if(Set.of("INTDP","INTDPU","MPYSP2DP").contains(name))phase=4;
-            if(name.equals("MPYDP"))phase=9;
-            if(d.size()==8&&Set.of("SPDP","ABSDP","RCPDP","RSQRDP","ADDDP","SUBDP","MPYSPDP","INTDP","INTDPU","MPYSP2DP","MPYDP").contains(name)){
+            var result=C6000InstructionTiming.resultPhase(name);
+            if(result.isPresent())phase=result.getAsInt();
+            if(d.size()==8&&C6000InstructionTiming.splitsPairWrite(name)){
                 long low=d.offset()+(program.getLanguage().isBigEndian()?4:0),high=d.offset()+(program.getLanguage().isBigEndian()?0:4);
                 phased.put(low+":4",new Dest(low,4,false,phase,low,-1));phased.put(high+":4",new Dest(high,4,false,phase+1,high,-1));
             }else phased.put(d.offset()+":"+d.size()+(d.sourceWrite()<0?"":":"+d.sourceWrite()),new Dest(d.offset(),d.size(),d.flags(),phase,d.valueOffset(),d.mask(),d.sourceWrite()));
@@ -1097,7 +1065,7 @@ public final class C6000PipelineCompiler {
             validateNopGenerators(fetched);
             try{validateIssueResources(pack);}catch(IllegalArgumentException error){throw new IllegalArgumentException(error.getMessage()+" frame="+s.loop()+" pc="+Long.toHexString(s.pc()),error);}
             for(var flight:s.flights()){
-                var old=decode(flight.pc());int latency=Set.of("ADDDP","SUBDP","CMPEQDP","CMPLTDP","CMPGTDP","MPYSP2DP").contains(old.name())?2:old.name().equals("MPYDP")?4:old.name().equals("MPYSPDP")?3:1;
+                var old=decode(flight.pc());int latency=C6000InstructionTiming.unitOccupancy(old.name());
                 if(flight.age()<latency)for(var instruction:pack)if(unit(old)!=0&&unit(old)==unit(instruction))throw fail("functional unit still occupied by "+old.instruction());
             }
             if(!pack.isEmpty())packets++;
