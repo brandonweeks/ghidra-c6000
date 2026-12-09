@@ -6,7 +6,8 @@
 // entry + extent (default 0x1ff, the fixtures' spacing).
 // Arguments: the fixture's cases.json, then the presets its own test applies before a row's
 // inputs: REGISTER=value, mem:ADDRESS=word, fill:ADDRESS:LENGTH=byte. Rows the compiler
-// refuses are skipped.
+// refuses are skipped. A row with "executor_refused" must be refused by the executor with a
+// message containing that text.
 // @category C6000
 import java.nio.file.Files;
 import java.nio.file.Paths;
@@ -90,9 +91,18 @@ public class C6000PacketExecutorTest extends GhidraScript {
 				result = new C6000PacketExecutor(currentProgram, state).run(entry,
 					pc -> pc.equals(ret) || pc.compareTo(start) < 0 || pc.compareTo(end) > 0, 1000);
 			}
+			catch (UnsupportedOperationException e) {
+				if (row.has("executor_refused") && String.valueOf(e.getMessage())
+						.contains(row.get("executor_refused").getAsString())) {
+					count++;
+					continue;
+				}
+				throw new AssertionError(name + ": " + e, e);
+			}
 			catch (RuntimeException e) {
 				throw new AssertionError(name + ": " + e, e);
 			}
+			if (row.has("executor_refused")) throw new AssertionError(name + " was not refused");
 			if (result.stop != C6000PacketExecutor.Stop.STOP_ADDRESS) {
 				throw new AssertionError(name + " stopped by " + result.stop + " at " + result.pc);
 			}

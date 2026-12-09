@@ -22,7 +22,8 @@ var result = new C6000PacketExecutor(program, state).run(entry, pc -> pc.equals(
 | Fetch | The packet at the program counter, past fetch-packet headers. Instructions are decoded from memory with the header's fields; the code need not be disassembled. |
 | Reads | Every instruction of a packet reads the state as the cycle began (2.7). |
 | Register writes | Each lands at the end of the cycle its `C6000InstructionTiming` phase names: E1 for single-cycle instructions and address updates, E5 for load data, the DP pair's high word a phase after its low word. An instruction sees its own earlier writes. |
-| Sticky status | ABS and SAT on CSR/SSR, and floating-point instructions on FADCR/FAUCR/FMCR, write `FLAG | events`; only the events land, ORed in, so an MVC that clears the register in between is kept. |
+| Late reads | ADDDP, SUBDP and the DP compares read the high source words in E2, MPYSPDP and MPYDP their words in the phases `C6000InstructionTiming.operandReads` lists, MPYI and MPYID both sources in E1 through E4. The instruction is evaluated once its last read phase has passed, on each word as its phase read it and on the predicate as of E1; a word read in several phases must not change between them, or it is refused. |
+| Sticky status | ABS, SAT and the instructions that set CSR.SAT a cycle after dst (SADD, SSUB, SSHL, SMPY..., `C6000InstructionTiming.raisesSaturationLate`) on CSR/SSR, and floating-point instructions on FADCR/FAUCR/FMCR, write `FLAG | events`; only the events land, ORed in, so an MVC that clears the register in between is kept. |
 | Memory | Loads and stores access memory at issue. They reach memory in the same phase, so their order relative to each other is the hardware's. |
 | Branches | A branch to program memory lands five cycles after the cycle that issued it (3.5). A branch may issue in another's delay slots; two that land in the same cycle are refused. A landing ends the remaining NOP cycles. |
 | CALLP | Links the execute packet after its own (A3 or B3), whatever the decode's `inst_next`. |
@@ -34,8 +35,8 @@ var result = new C6000PacketExecutor(program, state).run(entry, pc -> pc.equals(
 ## Not modelled
 
 - Interrupts and exceptions.
-- ADDDP, SUBDP, the DP compares, MPYSPDP and MPYDP, which read operand words after E1:
-  refused.
+- A source word that changes between two phases that read it (MPYSPDP, MPYDP, MPYI,
+  MPYID): refused.
 - Instructions without a `C6000InstructionTiming` contract, and the TSC and other userops:
   refused.
 - What `C6000LoopExecutor` leaves out: predicated SPLOOP/SPLOOPD, reload, and the four-cycle

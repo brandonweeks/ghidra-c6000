@@ -137,6 +137,23 @@
 
 ### Added
 
+* `C6000InstructionTiming` has contracts for 70 more C64x+ instructions, each cited to its
+  SPRUFE8B page: single-cycle (ADD2, PACKLH2, MAX2, SADD, SSUB, ...), two-cycle (AVG2, BITR,
+  DEAL, SHFL, SSHVL, XPND4, ...), the 16 x 16 SMPY family, four-cycle (MPY2, DOTPN2, GMPY4,
+  SMPY32, CMPYR, DDOTP4, ...), MPYI (E9) and MPYID (E9/E10 pair). New:
+  `raisesSaturationLate` for the instructions that set CSR.SAT a cycle after dst (SAT, SADD,
+  SSUB, SSHL, SSHVL, SSHVR, the SMPY family, SMPY32, CMPYR, CMPYR1, DDOTPH2R, MPY2IR), which the
+  exact compiler and the packet executor now treat as they treated SAT; and `operandReads` /
+  `operandReadCycles`, the phases in which ADDDP, SUBDP, the DP compares, MPYSPDP, MPYDP, MPYI
+  and MPYID read each source word. The exact compiler reads MPYI and MPYID sources in E1
+  through E4.
+* `C6000PacketExecutor` executes the instructions that read sources after E1 instead of
+  refusing them: each is evaluated once its last read phase has passed, on every source word
+  as its phase read it and on the predicate as of E1. A word read in several phases that
+  changes between them is refused unless the predicate is false. New fixture `packet-c64x`;
+  `pipeline-dp`, `-dp-arithmetic`, `-dp-read-timing` and `-c67x` now run in
+  `C6000PacketExecutorTest` too.
+
 * `C6000PacketExecutor` executes C6000 code on a concrete p-code state one execute packet per
   cycle: operands read as the cycle began, register writes landing at their
   `C6000InstructionTiming` phase, sticky status events ORed in, branches landing after five

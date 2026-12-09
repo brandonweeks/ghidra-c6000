@@ -43,6 +43,7 @@ import ghidra.program.model.listing.Program;
 import ghidra.program.model.mem.DumbMemBufferImpl;
 import ghidra.program.model.mem.MemBuffer;
 import ghidra.program.model.pcode.PcodeOp;
+import ghidra.program.model.pcode.Varnode;
 
 /**
  * Concrete execution of C6000 execute packets with their write latencies.
@@ -59,13 +60,19 @@ import ghidra.program.model.pcode.PcodeOp;
 final class C6000PacketCycles {
 	private static final Set<String> LOOP_CONTROL = Set.of("c6000_sploop", "c6000_sploopd",
 		"c6000_sploopw", "c6000_spkernel", "c6000_spmask");
-	// SPRUFE8B 4.2.7--4.2.16: these read operand words after E1.
-	private static final Set<String> LATE_READS = Set.of("ADDDP", "SUBDP", "CMPEQDP", "CMPLTDP",
-		"CMPGTDP", "MPYSPDP", "MPYDP");
-
 	private record Write(long offset, byte value, int op, long output, int size) { }
 	/** A byte landing; a sticky status byte is ORed in. */
 	private record Commit(long offset, byte value, boolean or) { }
+	/**
+	 * An instruction that reads source words after E1 (SPRUFE8B 4.2.9--4.2.16, MPYI, MPYID),
+	 * evaluated once its last read phase has passed. {@code inputs} holds each register byte
+	 * it reads as of its read phase: E1 for the predicate and the words read only in E1.
+	 * {@code phases} maps a byte read later to the phases that sample it. The p-code up to
+	 * the predicate guard, op {@code guard}, reads {@code predicate}: the E1 state.
+	 */
+	private record LateRead(Instruction instruction, boolean buffered, Address next, int issued,
+			int cycles, Map<Long, Byte> inputs, Map<Long, Integer> phases, Map<Long, Byte> predicate,
+			int guard, String[] unstable) { }
 
 	private final Program program;
 	private final SleighLanguage language;
@@ -75,6 +82,7 @@ final class C6000PacketCycles {
 	private final TreeMap<Integer, List<Commit>> commits = new TreeMap<>();
 	private final Map<Address, PcodeOp[]> code = new HashMap<>();
 	private final TreeMap<Integer, Address> landings = new TreeMap<>();
+	private final List<LateRead> lateReads = new ArrayList<>();
 	private int now;
 	private boolean idle;
 
@@ -131,25 +139,103 @@ final class C6000PacketCycles {
 		List<Commit> due = commits.remove(now);
 		if (due != null) for (Commit commit : due) land(commit);
 		now++;
+		// The state now is what the next cycle reads: the late phases sample it.
+		for (var iterator = lateReads.iterator(); iterator.hasNext();) {
+			LateRead late = iterator.next();
+			int phase = now - late.issued + 1;
+			for (var sampled : late.phases.entrySet()) {
+				if ((sampled.getValue() & 1 << phase - 1) == 0) continue;
+				long offset = sampled.getKey();
+				byte value = current(offset);
+				boolean first = (sampled.getValue() & (1 << phase - 1) - 1) == 0;
+				if (!first && late.inputs.get(offset) != value) {
+					late.unstable[0] = "a source word of " + late.instruction + " at " +
+						late.instruction.getAddress() + " changes between the phases that read it";
+				}
+				late.inputs.put(offset, value);
+			}
+			if (phase == late.cycles) {
+				iterator.remove();
+				// A word that changes between its reads is harmless when the predicate is false.
+				perform(late.instruction, late.buffered, late.next, late.issued,
+					new Overlay(late.inputs, late.predicate, late.guard), late.unstable[0]);
+			}
+		}
 	}
 
 	/** Land every write still in flight, in cycle order. */
 	void drain() {
+		while (!lateReads.isEmpty()) endCycle();
 		while (!commits.isEmpty()) for (Commit commit : commits.pollFirstEntry().getValue()) land(commit);
 	}
 
+	private byte current(long offset) {
+		return state.getVar(registers, offset, 1, false, Reason.EXECUTE_READ)[0];
+	}
+
+	private byte landed(Commit commit) {
+		return commit.or ? (byte) (commit.value | current(commit.offset)) : commit.value;
+	}
+
 	private void land(Commit commit) {
-		byte value = commit.value;
-		if (commit.or) value |= state.getVar(registers, commit.offset, 1, false, Reason.EXECUTE_READ)[0];
-		state.setVar(registers, commit.offset, 1, false, new byte[] { value });
+		state.setVar(registers, commit.offset, 1, false, new byte[] { landed(commit) });
 	}
 
 	private void execute(Instruction listed, boolean buffered, Address next) {
 		String name = C6000InstructionTiming.baseMnemonic(listed);
-		if (LATE_READS.contains(name)) {
-			throw new UnsupportedOperationException(name + " reads operands after E1 at " + listed.getAddress());
+		int reading = C6000InstructionTiming.operandReadCycles(name);
+		if (reading == 1) {
+			perform(listed, buffered, next, now, new Overlay(Map.of(), Map.of(), -1), null);
+			return;
 		}
-		var contract = C6000InstructionTiming.latency(name);
+		// Read the predicate and every source byte now, as E1 does; the words read later are
+		// sampled again at their phases.
+		PcodeOp[] ops = code.computeIfAbsent(listed.getAddress(), at -> decode(program, at).getPcode());
+		Map<Long, Byte> inputs = new HashMap<>();
+		for (PcodeOp op : ops) {
+			for (Varnode input : op.getInputs()) {
+				if (!input.isRegister()) continue;
+				for (int k = 0; k < input.getSize(); k++) inputs.put(input.getOffset() + k, current(input.getOffset() + k));
+			}
+		}
+		Map<Long, Integer> phases = new HashMap<>();
+		boolean bigEndian = language.isBigEndian();
+		for (var read : C6000InstructionTiming.operandReads(name)) {
+			Register source = listed.getRegister(read.operand());
+			if (source == null) continue;
+			long word = source.getAddress().getOffset();
+			if (source.getMinimumByteSize() == 8) word += read.high() == bigEndian ? 0 : 4;
+			else if (read.high()) throw new UnsupportedOperationException(name + " source is not a pair at " + listed.getAddress());
+			for (int k = 0; k < 4; k++) phases.put(word + k, read.phases());
+		}
+		// The predicate is read in E1 (SPRUFE8B 3.7): the guard, the first CBRANCH, which
+		// skips the rest of the instruction, is evaluated on the E1 state.
+		int guard = -1;
+		if (listed.getMnemonicString().trim().startsWith("[")) {
+			for (int n = 0; n < ops.length; n++) {
+				PcodeOp op = ops[n];
+				if (op.getOutput() != null && op.getOutput().isRegister()) break;
+				if (op.getOpcode() == PcodeOp.CBRANCH) {
+					if (op.getInput(0).isConstant() && n + op.getInput(0).getOffset() == ops.length) guard = n;
+					break;
+				}
+			}
+			if (guard < 0) throw new UnsupportedOperationException("no predicate guard in " + listed + " at " + listed.getAddress());
+		}
+		lateReads.add(new LateRead(listed, buffered, next, now, reading, inputs, phases, Map.copyOf(inputs), guard,
+			new String[1]));
+	}
+
+	/**
+	 * Run the instruction's p-code on {@code overlay} and schedule its writes from cycle
+	 * {@code issued}; {@code refusal}, when set, is thrown if it writes anything.
+	 */
+	private void perform(Instruction listed, boolean buffered, Address next, int issued, Overlay overlay,
+			String refusal) {
+		String name = C6000InstructionTiming.baseMnemonic(listed);
+		// SPRUFE8B IDLE p.274: instruction type NOP. The exact schedules refuse it; here it
+		// stops execution (C6000PacketExecutor.Stop.IDLE).
+		var contract = name.equals("IDLE") ? java.util.OptionalInt.of(1) : C6000InstructionTiming.latency(name);
 		if (contract.isEmpty()) {
 			throw new UnsupportedOperationException("no timing contract for " + name + " at " + listed.getAddress());
 		}
@@ -162,12 +248,12 @@ final class C6000PacketCycles {
 		// FLAG | events; the events land and join the register, so an MVC that clears it in
 		// between is kept.
 		Set<Long> flagRegisters = new java.util.HashSet<>();
-		for (String register : name.equals("ABS") || name.equals("SAT") ? List.of("CSR", "SSR") :
+		boolean lateSaturation = C6000InstructionTiming.raisesSaturationLate(name);
+		for (String register : name.equals("ABS") || lateSaturation ? List.of("CSR", "SSR") :
 				name.equals("MVC") ? List.<String> of() : List.of("FADCR", "FAUCR", "FMCR")) {
 			Register r = program.getRegister(register);
 			if (r != null) flagRegisters.add(r.getAddress().getOffset());
 		}
-		Overlay overlay = new Overlay();
 		Exec exec = new Exec(overlay, listed, buffered, flagRegisters);
 		PcodeFrame frame = exec.begin(Arrays.asList(ops),
 			PcodeUseropLibrary.<byte[]> nil().getSymbols(language));
@@ -177,6 +263,9 @@ final class C6000PacketCycles {
 			overlay.op = frame.index();
 			overlay.current = ops[frame.index()];
 			exec.step(frame, PcodeUseropLibrary.nil());
+		}
+		if (refusal != null && (!overlay.writes.isEmpty() || !overlay.events.isEmpty())) {
+			throw new UnsupportedOperationException(refusal);
 		}
 
 		// The decoded link is inst_next, the instruction after CALLP; the hardware links the
@@ -200,7 +289,7 @@ final class C6000PacketCycles {
 		for (var event : overlay.events.entrySet()) {
 			byte[] bits = event.getValue();
 			for (int k = 0; k < bits.length; k++) {
-				commits.computeIfAbsent(now + latency - 1, c -> new ArrayList<>())
+				commits.computeIfAbsent(issued + latency - 1, c -> new ArrayList<>())
 					.add(new Commit(event.getKey() + k, bits[k], true));
 			}
 		}
@@ -215,8 +304,8 @@ final class C6000PacketCycles {
 				Register register = language.getRegister(registers.getAddress(write.output), write.size);
 				String written = register == null ? "" : register.getName();
 				boolean flags = (Set.of("FADCR", "FAUCR", "FMCR").contains(written) && !name.equals("MVC")) ||
-					(Set.of("ABS", "SAT").contains(name) && Set.of("CSR", "SSR").contains(written));
-				at = name.equals("SAT") && !flags ? 1 : latency;
+					((name.equals("ABS") || lateSaturation) && Set.of("CSR", "SSR").contains(written));
+				at = lateSaturation && !flags ? latency - 1 : latency;
 				if (phase.isPresent()) at = phase.getAsInt();
 				if (write.size == 8 && C6000InstructionTiming.splitsPairWrite(name)) {
 					long high = write.output + (bigEndian ? 0 : 4);
@@ -224,7 +313,7 @@ final class C6000PacketCycles {
 				}
 			}
 			if (at < 1) continue;
-			commits.computeIfAbsent(now + at - 1, k -> new ArrayList<>()).add(new Commit(offset, write.value, false));
+			commits.computeIfAbsent(issued + at - 1, k -> new ArrayList<>()).add(new Commit(offset, write.value, false));
 		}
 	}
 
@@ -369,7 +458,18 @@ final class C6000PacketCycles {
 		/** Status event bits by register offset, ORed in when they land. */
 		final Map<Long, byte[]> events = new LinkedHashMap<>();
 		final BytesPcodeExecutorState unique = new BytesPcodeExecutorState(language, PcodeStateCallbacks.NONE);
+		/** Register bytes read as of an earlier cycle, for an instruction that reads late. */
+		final Map<Long, Byte> inputs;
+		/** What the p-code through op {@code guard}, the predicate guard, reads instead. */
+		final Map<Long, Byte> predicate;
+		final int guard;
 		int op;
+
+		Overlay(Map<Long, Byte> inputs, Map<Long, Byte> predicate, int guard) {
+			this.inputs = inputs;
+			this.predicate = predicate;
+			this.guard = guard;
+		}
 		PcodeOp current;
 
 		private long offset(byte[] offset) { return arithmetic.toLong(offset, Purpose.OTHER); }
@@ -418,6 +518,8 @@ final class C6000PacketCycles {
 			long at = offset(offset);
 			byte[] value = state.getVar(space, at, size, false, reason).clone();
 			for (int k = 0; k < size; k++) {
+				Byte input = (op <= guard ? predicate : inputs).get(at + k);
+				if (input != null) value[k] = input;
 				Byte written = latest.get(at + k);
 				if (written != null) value[k] = written;
 			}
