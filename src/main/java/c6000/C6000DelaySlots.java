@@ -63,7 +63,7 @@ public final class C6000DelaySlots {
         var it = program.getListing().getInstructions(true);
         while (it.hasNext()) {
             var ins = it.next();
-            String full = ins.getMnemonicString(), name = C6000CallAnalyzer.baseName(ins);
+            String full = C6000Mnemonics.of(ins), name = C6000CallAnalyzer.baseName(ins);
             if (full.startsWith("_")) continue;
             if (!(name.equals("B.S1") || name.equals("B.S2") || name.equals("BNOP.S1") ||
                     name.equals("BNOP.S2") || name.equals("CALLP.S1") || name.equals("CALLP.S2"))) continue;

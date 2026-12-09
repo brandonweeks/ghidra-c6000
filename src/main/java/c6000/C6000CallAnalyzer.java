@@ -1091,7 +1091,7 @@ public class C6000CallAnalyzer extends AbstractAnalyzer {
 
 	/** Mnemonic without a predicate prefix or the compact underscore marker. */
 	static String baseName(Instruction insn) {
-		String name = insn.getMnemonicString();
+		String name = C6000Mnemonics.of(insn);
 		int predicate = name.indexOf(']');
 		if (predicate >= 0) name = name.substring(predicate + 1);
 		return name.startsWith("_") ? name.substring(1) : name;

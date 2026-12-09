@@ -82,7 +82,7 @@ public class C6000RegisterBranchAnalyzer extends AbstractAnalyzer {
 		while (instructions.hasNext()) {
 			monitor.checkCancelled();
 			Instruction instruction = instructions.next();
-			String name = instruction.getMnemonicString();
+			String name = C6000Mnemonics.of(instruction);
 			FlowOverride override = instruction.getFlowOverride();
 			if (!(name.equals("B.S2") || name.equals("BNOP.S2")) ||
 				instruction.getNumOperands() == 0 ||
