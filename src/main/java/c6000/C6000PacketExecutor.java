@@ -14,7 +14,9 @@ import java.util.List;
 import java.util.Set;
 import java.util.function.Predicate;
 
+import ghidra.pcode.exec.PcodeArithmetic.Purpose;
 import ghidra.pcode.exec.PcodeExecutorState;
+import ghidra.pcode.exec.PcodeExecutorStatePiece.Reason;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.listing.Instruction;
 import ghidra.program.model.listing.Program;
@@ -32,8 +34,11 @@ import ghidra.program.model.mem.MemoryAccessException;
  * Instructions are decoded from memory, so straight-line code need not be disassembled; a
  * loop must be, because the loop buffer schedule is built from the listing.
  *
- * <p>Not modelled: interrupts and exceptions, the double-precision operations that read
- * operands after E1, and what {@link C6000LoopExecutor} leaves out.
+ * <p>Maskable interrupts are taken by the caller between runs: {@link #interruptible()} says
+ * whether one may be taken before the next packet, and {@link #interrupt(int, Address)} enters
+ * it. Not modelled: interrupt detection (IFR, IER and GIE are the caller's to check),
+ * interrupts within a software loop, NMI, exceptions, and what {@link C6000LoopExecutor}
+ * leaves out.
  */
 public final class C6000PacketExecutor {
 	public enum Stop { STOP_ADDRESS, IDLE, CYCLE_LIMIT }
@@ -54,10 +59,12 @@ public final class C6000PacketExecutor {
 	}
 
 	private final Program program;
+	private final PcodeExecutorState<byte[]> state;
 	private final C6000PacketCycles cycles;
 
 	public C6000PacketExecutor(Program program, PcodeExecutorState<byte[]> state) {
 		this.program = program;
+		this.state = state;
 		this.cycles = new C6000PacketCycles(program, state);
 	}
 
@@ -105,6 +112,46 @@ public final class C6000PacketExecutor {
 			if (cycles.takeIdle()) return stop(Stop.IDLE, pc);
 			idle = span(program, packet) - 1;
 		}
+	}
+
+	/**
+	 * Whether a maskable interrupt may be taken before the next packet: no branch is in flight.
+	 * The execute packets in the delay slots of a branch cannot be interrupted, whether or not
+	 * it is taken (SPRUFE8B 3.5, branch notes; 5.4.2).
+	 */
+	public boolean interruptible() {
+		return !cycles.branchPending();
+	}
+
+	/**
+	 * Take maskable interrupt {@code n} in place of the packet at {@code next}, the pc of the
+	 * last {@link Result}, as SPRUFE8B 5.4.4 and Table 5-3 describe: IRP = {@code next}; PGIE =
+	 * GIE and GIE = 0; ITSR = TSR, then TSR's GIE, SGIE, XEN, CXM and EXC are cleared and INT is
+	 * set; IFR bit n is cleared. Returns the interrupt service fetch packet, ISTB + 32n, to pass
+	 * to the next {@link #run}.
+	 *
+	 * @throws IllegalStateException if a branch is in flight ({@link #interruptible()} is false)
+	 */
+	public Address interrupt(int n, Address next) {
+		if (n < 4 || n > 15) throw new IllegalArgumentException("maskable interrupts are 4 to 15: " + n);
+		if (!interruptible()) throw new IllegalStateException("interrupt in the delay slots of a branch");
+		long csr = get("CSR"), tsr = get("TSR");
+		set("IRP", next.getOffset());
+		set("CSR", (csr & ~3L) | (csr & 1) << 1);
+		set("ITSR", tsr);
+		set("TSR", (tsr & ~0x4cbL) | 0x200);
+		set("IFR", get("IFR") & ~(1L << n));
+		return program.getAddressFactory().getDefaultAddressSpace().getAddress((get("ISTP") & ~0x3ffL) + 32L * n);
+	}
+
+	private long get(String register) {
+		return state.getArithmetic().toLong(state.getVar(program.getRegister(register), Reason.INSPECT),
+			Purpose.INSPECT);
+	}
+
+	private void set(String register, long value) {
+		var r = program.getRegister(register);
+		state.setVar(r, state.getArithmetic().fromConst(value, r.getMinimumByteSize()));
 	}
 
 	private Result stop(Stop stop, Address pc) {

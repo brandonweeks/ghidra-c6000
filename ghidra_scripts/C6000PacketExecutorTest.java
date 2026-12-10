@@ -7,7 +7,9 @@
 // Arguments: the fixture's cases.json, then the presets its own test applies before a row's
 // inputs: REGISTER=value, mem:ADDRESS=word, fill:ADDRESS:LENGTH=byte. Rows the compiler
 // refuses are skipped. A row with "executor_refused" must be refused by the executor with a
-// message containing that text.
+// message containing that text. A row with "interrupt": {"at": ADDRESS, "n": N} makes maskable
+// interrupt N pending once the packet at ADDRESS is reached and takes it at the first packet
+// boundary from there where the executor is interruptible.
 // @category C6000
 import java.nio.file.Files;
 import java.nio.file.Paths;
@@ -88,8 +90,20 @@ public class C6000PacketExecutorTest extends GhidraScript {
 			}
 			C6000PacketExecutor.Result result;
 			try {
-				result = new C6000PacketExecutor(currentProgram, state).run(entry,
-					pc -> pc.equals(ret) || pc.compareTo(start) < 0 || pc.compareTo(end) > 0, 1000);
+				var executor = new C6000PacketExecutor(currentProgram, state);
+				JsonObject irq = row.has("interrupt") ? row.getAsJsonObject("interrupt") : null;
+				boolean[] pending = { false }, taken = { false };
+				java.util.function.Predicate<Address> stop = pc -> {
+					if (irq != null && !taken[0] && pc.getOffset() == irq.get("at").getAsLong()) pending[0] = true;
+					if (pending[0] && !taken[0] && executor.interruptible()) return true;
+					return pc.equals(ret) || pc.compareTo(start) < 0 || pc.compareTo(end) > 0;
+				};
+				result = executor.run(entry, stop, 1000);
+				if (pending[0] && !taken[0] && result.stop == C6000PacketExecutor.Stop.STOP_ADDRESS) {
+					taken[0] = true;
+					result = executor.run(executor.interrupt(irq.get("n").getAsInt(), result.pc), stop, 1000);
+				}
+				if (irq != null && !taken[0]) throw new AssertionError(name + ": the interrupt was not taken");
 			}
 			catch (UnsupportedOperationException e) {
 				if (row.has("executor_refused") && String.valueOf(e.getMessage())

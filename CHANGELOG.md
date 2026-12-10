@@ -137,6 +137,12 @@
 
 ### Added
 
+* `C6000PacketExecutor.interruptible()` and `interrupt(n, next)`: a caller can take a maskable
+  interrupt between runs. No interrupt is taken in the delay slots of a branch (SPRUFE8B 3.5);
+  entry sets IRP, PGIE, GIE, ITSR, TSR and IFR as 5.4.4 and Table 5-3 describe and returns the
+  service fetch packet. `C6000PacketExecutorTest` rows may name an `interrupt`; new fixture
+  `packet-interrupt`.
+
 * `C6000InstructionTiming` has contracts for 70 more C64x+ instructions, each cited to its
   SPRUFE8B page: single-cycle (ADD2, PACKLH2, MAX2, SADD, SSUB, ...), two-cycle (AVG2, BITR,
   DEAL, SHFL, SSHVL, XPND4, ...), the 16 x 16 SMPY family, four-cycle (MPY2, DOTPN2, GMPY4,

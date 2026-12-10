@@ -99,6 +99,9 @@ final class C6000PacketCycles {
 	/** The cycle that issues next. */
 	int now() { return now; }
 
+	/** Whether a branch has issued and not yet landed. */
+	boolean branchPending() { return !landings.isEmpty(); }
+
 	/** Whether a branch lands in the cycle that issues next: its target is fetched instead. */
 	boolean landing() { return landings.containsKey(now); }
 
