@@ -39,6 +39,7 @@ import ghidra.program.model.lang.ProcessorContextImpl;
 import ghidra.program.model.lang.Register;
 import ghidra.program.model.lang.RegisterValue;
 import ghidra.program.model.listing.Instruction;
+import ghidra.program.model.mem.MemoryAccessException;
 import ghidra.program.model.listing.Program;
 import ghidra.program.model.mem.DumbMemBufferImpl;
 import ghidra.program.model.mem.MemBuffer;
@@ -80,7 +81,9 @@ final class C6000PacketCycles {
 	private final PcodeArithmetic<byte[]> arithmetic;
 	private final AddressSpace registers;
 	private final TreeMap<Integer, List<Commit>> commits = new TreeMap<>();
-	private final Map<Address, PcodeOp[]> code = new HashMap<>();
+	/** P-code by address, with the bytes it was decoded from. */
+	private record Decoded(byte[] bytes, PcodeOp[] ops) { }
+	private final Map<Address, Decoded> code = new HashMap<>();
 	private final TreeMap<Integer, Address> landings = new TreeMap<>();
 	private final List<LateRead> lateReads = new ArrayList<>();
 	private int now;
@@ -193,7 +196,7 @@ final class C6000PacketCycles {
 		}
 		// Read the predicate and every source byte now, as E1 does; the words read later are
 		// sampled again at their phases.
-		PcodeOp[] ops = code.computeIfAbsent(listed.getAddress(), at -> decode(program, at).getPcode());
+		PcodeOp[] ops = pcode(listed);
 		Map<Long, Byte> inputs = new HashMap<>();
 		for (PcodeOp op : ops) {
 			for (Varnode input : op.getInputs()) {
@@ -243,7 +246,7 @@ final class C6000PacketCycles {
 			throw new UnsupportedOperationException("no timing contract for " + name + " at " + listed.getAddress());
 		}
 		int latency = contract.getAsInt();
-		PcodeOp[] ops = code.computeIfAbsent(listed.getAddress(), at -> decode(program, at).getPcode());
+		PcodeOp[] ops = pcode(listed);
 		boolean memory = C6000InstructionTiming.isLoad(name) || C6000InstructionTiming.isStore(name);
 		Set<Integer> loaded = memory ? C6000MemoryWritePhases.loadWrites(ops) : Set.of();
 
@@ -334,6 +337,26 @@ final class C6000PacketCycles {
 	 * of its fetch packet, without packet staging or a proven delay window. It need not be
 	 * disassembled.
 	 */
+	/**
+	 * The p-code of the instruction at {@code listed}'s address, decoded again when its bytes in
+	 * program memory have changed since: a caller may write code there between runs.
+	 */
+	private PcodeOp[] pcode(Instruction listed) {
+		byte[] bytes;
+		try {
+			bytes = listed.getBytes();
+		}
+		catch (MemoryAccessException e) {
+			throw new IllegalStateException("cannot read " + listed.getAddress(), e);
+		}
+		Decoded decoded = code.get(listed.getAddress());
+		if (decoded == null || !Arrays.equals(decoded.bytes(), bytes)) {
+			decoded = new Decoded(bytes, decode(program, listed.getAddress()).getPcode());
+			code.put(listed.getAddress(), decoded);
+		}
+		return decoded.ops();
+	}
+
 	static PseudoInstruction decode(Program program, Address at) {
 		try {
 			var language = program.getLanguage();

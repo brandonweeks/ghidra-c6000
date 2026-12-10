@@ -287,6 +287,11 @@
 
 ### Fixed
 
+* `C6000PacketCycles` decodes an instruction's p-code again when its bytes in program memory
+  have changed, instead of keeping the first decode at that address, so code a caller writes to
+  program memory between runs executes. New fixture `packet-rewrite`; `C6000PacketExecutorTest`
+  rows may name `rewrite` words.
+
 * `C6000LoopBuffer` lays out a predicated protected load in an SPLOOP body with its four NOP
   cycles, as the exact compiler and the packet executor count it, instead of refusing the
   loop as untimed. The NOP cycles of a masked protected load always execute (SPRUFE8B

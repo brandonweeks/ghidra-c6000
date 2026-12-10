@@ -9,7 +9,9 @@
 // refuses are skipped. A row with "executor_refused" must be refused by the executor with a
 // message containing that text. A row with "interrupt": {"at": ADDRESS, "n": N} makes maskable
 // interrupt N pending once the packet at ADDRESS is reached and takes it at the first packet
-// boundary from there where the executor is interruptible.
+// boundary from there where the executor is interruptible. A row with "rewrite": {ADDRESS: word}
+// is run once, then those words are written to program memory and it is run again on the same
+// executor; the expectations are the second run's.
 // @category C6000
 import java.nio.file.Files;
 import java.nio.file.Paths;
@@ -99,6 +101,15 @@ public class C6000PacketExecutorTest extends GhidraScript {
 					return pc.equals(ret) || pc.compareTo(start) < 0 || pc.compareTo(end) > 0;
 				};
 				result = executor.run(entry, stop, 1000);
+				if (row.has("rewrite")) {
+					for (var item : row.getAsJsonObject("rewrite").entrySet()) {
+						Address at = toAddr(Long.parseLong(item.getKey()));
+						clearListing(at);
+						currentProgram.getMemory().setInt(at, (int) item.getValue().getAsLong());
+					}
+					new DisassembleCommand(entry, null, true).applyTo(currentProgram, monitor);
+					result = executor.run(entry, stop, 1000);
+				}
 				if (pending[0] && !taken[0] && result.stop == C6000PacketExecutor.Stop.STOP_ADDRESS) {
 					taken[0] = true;
 					result = executor.run(executor.interrupt(irq.get("n").getAsInt(), result.pc), stop, 1000);

@@ -30,6 +30,7 @@ var result = new C6000PacketExecutor(program, state).run(entry, pc -> pc.equals(
 | Idle cycles | `NOP n`, `BNOP n`, `ADDKPC n`, CALLP and protected loads (3.10.2.2) hold the next fetch, exactly as the exact schedules count them. |
 | Loops | A packet that starts with SPLOOP, SPLOOPD or SPLOOPW runs through `C6000LoopExecutor`, see [software-loop conformance](software-loop-conformance.md#executing-a-loop). The loop must be disassembled. |
 | IDLE | Stops with `IDLE` and the address of the next packet. |
+| Code | Fetched from the program's memory, not the state. P-code is cached by address and decoded again when the instruction's bytes there have changed, so a caller emulating code copied into place at run time writes the copy to program memory (and clears the listing there) before it is fetched. |
 | Interrupts | The caller takes a maskable interrupt between runs. `interruptible()` is false while a branch is in flight, since the execute packets in a branch's delay slots cannot be interrupted (3.5); `interrupt(n, next)` makes IRP = `next`, PGIE = GIE, GIE = 0, ITSR = TSR, clears TSR's GIE, SGIE, XEN, CXM and EXC, sets INT, clears IFR bit n (5.4.4, Table 5-3) and returns ISTB + 32n to run from. Entry takes no cycles. |
 | Stop | The stop predicate is tested at every fetch after the entry packet, once its idle cycles have passed. Writes still in flight land before `run` returns. |
 
