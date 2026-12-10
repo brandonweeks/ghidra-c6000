@@ -809,9 +809,9 @@ CTgt10: reloc is cq_scst10 [ reloc = (inst_start & 0xffffffe0) + (cq_scst10 << 2
 # RS = 1 it is A16/A18/A20/A22 or B16/B18/B20/B22 (figure note).
 # ---------------------------------------------------------------------------
 
-:MPY^CUnitMX RA15, RX97, RA1110 is c_is16=1 & CUnitMX & j4=1 & j3=1 & j2=1 & j1=1 & j6=0 & j5=0 & c_sat=0 & RA15 & RX97 & RA1110 { local a:4 = (RA15 << 16) s>> 16; local b:4 = (RX97 << 16) s>> 16; RA1110 = a * b; }
+:MPY^CUnitMX RA15, RX97, RA1110 is c_is16=1 & CUnitMX & j4=1 & j3=1 & j2=1 & j1=1 & j6=0 & j5=0 & c_sat=0 & RA15 & RX97 & RA1110 { local lo:4 = (RA15 << 16) s>> 16; local b:4 = (RX97 << 16) s>> 16; RA1110 = lo * b; }
 :MPYH^CUnitMX RA15, RX97, RA1110 is c_is16=1 & CUnitMX & j4=1 & j3=1 & j2=1 & j1=1 & j6=0 & j5=1 & c_sat=0 & RA15 & RX97 & RA1110 { RA1110 = (RA15 s>> 16) * (RX97 s>> 16); }
-:MPYLH^CUnitMX RA15, RX97, RA1110 is c_is16=1 & CUnitMX & j4=1 & j3=1 & j2=1 & j1=1 & j6=1 & j5=0 & c_sat=0 & RA15 & RX97 & RA1110 { local a:4 = (RA15 << 16) s>> 16; RA1110 = a * (RX97 s>> 16); }
+:MPYLH^CUnitMX RA15, RX97, RA1110 is c_is16=1 & CUnitMX & j4=1 & j3=1 & j2=1 & j1=1 & j6=1 & j5=0 & c_sat=0 & RA15 & RX97 & RA1110 { local lo:4 = (RA15 << 16) s>> 16; RA1110 = lo * (RX97 s>> 16); }
 :MPYHL^CUnitMX RA15, RX97, RA1110 is c_is16=1 & CUnitMX & j4=1 & j3=1 & j2=1 & j1=1 & j6=1 & j5=1 & c_sat=0 & RA15 & RX97 & RA1110 { local b:4 = (RX97 << 16) s>> 16; RA1110 = (RA15 s>> 16) * b; }
 :SMPY^CUnitMX RA15, RX97, RA1110 is c_is16=1 & CUnitMX & j4=1 & j3=1 & j2=1 & j1=1 & j6=0 & j5=0 & c_sat=1 & RA15 & RX97 & RA1110 { local a:4 = (RA15 << 16) s>> 16; local b:4 = (RX97 << 16) s>> 16; c6000_sem_smpy16(a, b, RA1110); }
 :SMPYH^CUnitMX RA15, RX97, RA1110 is c_is16=1 & CUnitMX & j4=1 & j3=1 & j2=1 & j1=1 & j6=0 & j5=1 & c_sat=1 & RA15 & RX97 & RA1110 { local a:4 = RA15 s>> 16; local b:4 = RX97 s>> 16; c6000_sem_smpy16(a, b, RA1110); }

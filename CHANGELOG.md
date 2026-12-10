@@ -4,6 +4,10 @@
 
 ### Changed
 
+* The SLEIGH semantics no longer use `nan`, `carry` or `round` as labels or locals (now
+  `nan_result`, `carry_out`, `round_result`), nor a local `a` in two compact multiplies (`lo`),
+  so the specs compile with the C++ SLEIGH compiler as well as Ghidra's. P-code is unchanged.
+
 * Delay-window recovery and packet decoding check that a fetch-packet header is initialized
   from the memory blocks around it, not from `Memory.getAllInitializedAddressSet()`. Since
   Ghidra 12.2 that call rebuilds the memory map's address sets from every block each time, and

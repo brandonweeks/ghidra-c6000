@@ -641,11 +641,11 @@ macro c6000_sem_absdp_exact(a, d, side) {
   <normal> d = raw & 0x7fffffffffffffff;
   goto <done>;
   <special>
-  if (fraction != 0) goto <nan>;
+  if (fraction != 0) goto <nan_result>;
   d = 0x7ff0000000000000;
   flags = 0x20;
   goto <done>;
-  <nan> d = 0x7fffffffffffffff;
+  <nan_result> d = 0x7fffffffffffffff;
   flags = 2;
   if ((fraction & 0x8000000000000) != 0) goto <done>;
   flags = 0x12;
@@ -887,9 +887,9 @@ macro c6000_sem_gf8_step(x, y, mask, top, poly, product) {
   if ((y & 1) == 0) goto <no_product>;
   product = product ^ x;
   <no_product>
-  local carry:1 = (x & top) != 0;
+  local carry_out:1 = (x & top) != 0;
   x = (x << 1) & mask;
-  if (carry == 0) goto <no_reduce>;
+  if (carry_out == 0) goto <no_reduce>;
   x = x ^ (poly & mask);
   <no_reduce>
   y = y >> 1;
@@ -937,9 +937,9 @@ macro c6000_sem_gmpy_poly(a, b, poly, d) {
   product = product ^ a;
   <shift>
   mask = mask >> 1;
-  local carry:1 = (product & 0x80000000) != 0;
+  local carry_out:1 = (product & 0x80000000) != 0;
   product = product << 1;
-  if (carry == 0) goto <continue>;
+  if (carry_out == 0) goto <continue>;
   product = product ^ poly;
   <continue>
   count = count + 1;
@@ -1521,11 +1521,11 @@ macro c6000_sem_abssp_exact(a, d, side) {
   <normal> d = raw & 0x7fffffff;
   goto <done>;
   <special>
-  if (fraction != 0) goto <nan>;
+  if (fraction != 0) goto <nan_result>;
   d = 0x7f800000;
   flags = 0x20; # INFO
   goto <done>;
-  <nan> d = 0x7fffffff;
+  <nan_result> d = 0x7fffffff;
   flags = 2; # NAN2
   if ((fraction & 0x400000) != 0) goto <done>;
   flags = 0x12; # INVAL | NAN2
@@ -1701,7 +1701,7 @@ macro c6000_sem_addsub_dp_exact(a, b, d, side, subtract, reverse) {
   goto <checkNaN>;
   <bInexact> flags = flags | 0x80;
   <checkNaN>
-  if ((flags & 3) != 0) goto <nan>;
+  if ((flags & 3) != 0) goto <nan_result>;
   local leftRaw:8 = aClean;
   local rightRaw:8 = bClean;
   if (reversed == 0) goto <direction>;
@@ -1735,7 +1735,7 @@ macro c6000_sem_addsub_dp_exact(a, b, d, side, subtract, reverse) {
   flags = flags | 0x20;
   goto <done>;
   <invalid> flags = flags | 0x10;
-  <nan> d = 0x7fffffffffffffff;
+  <nan_result> d = 0x7fffffffffffffff;
   goto <done>;
   <finite>
   local left:16 = float2float(leftRaw);
@@ -1746,17 +1746,17 @@ macro c6000_sem_addsub_dp_exact(a, b, d, side, subtract, reverse) {
   if (sum f== zeroQP) goto <canceled>;
   local lost:4 = 0;
   local lostSign:8 = 0;
-  if ((leftRaw & 0x7fffffffffffffff) == 0) goto <round>;
-  if ((rightRaw & 0x7fffffffffffffff) == 0) goto <round>;
+  if ((leftRaw & 0x7fffffffffffffff) == 0) goto <round_result>;
+  if ((rightRaw & 0x7fffffffffffffff) == 0) goto <round_result>;
   if (sum f== left) goto <lostRight>;
   if (sum f== right) goto <lostLeft>;
-  goto <round>;
+  goto <round_result>;
   <lostRight> lost = 1;
   lostSign = rightRaw & 0x8000000000000000;
-  goto <round>;
+  goto <round_result>;
   <lostLeft> lost = 1;
   lostSign = leftRaw & 0x8000000000000000;
-  <round>
+  <round_result>
   c6000_sem_round_qp_to_dp(sum, d, roundMode, flags);
   if (lost == 0) goto <done>;
   flags = flags | 0x80;
@@ -1913,7 +1913,7 @@ macro c6000_sem_mpydp_exact(a, b, d, side) {
   goto <checkNaN>;
   <bInexact> flags = flags | 0x80;
   <checkNaN>
-  if ((flags & 3) != 0) goto <nan>;
+  if ((flags & 3) != 0) goto <nan_result>;
   if (aExp == 2047) goto <aInfinity>;
   if (bExp == 2047) goto <bInfinity>;
   if ((aClean & 0x7fffffffffffffff) == 0) goto <zero>;
@@ -1932,7 +1932,7 @@ macro c6000_sem_mpydp_exact(a, b, d, side) {
   flags = flags | 0x20; # INFO
   goto <done>;
   <invalid> flags = flags | 0x10;
-  <nan> d = sign | 0x7fffffffffffffff;
+  <nan_result> d = sign | 0x7fffffffffffffff;
   goto <done>;
   <zero> d = sign;
   <done> FMCR = FMCR | (flags << sideShift);
@@ -2032,7 +2032,7 @@ macro c6000_sem_mpyspdp_exact(a, b, d, side) {
   goto <checkNaN>;
   <bInexact> flags = flags | 0x80;
   <checkNaN>
-  if ((flags & 3) != 0) goto <nan>;
+  if ((flags & 3) != 0) goto <nan_result>;
   if (aExp == 255) goto <aInfinity>;
   if (bExp == 2047) goto <bInfinity>;
   if ((aClean & 0x7fffffff) == 0) goto <zero>;
@@ -2052,7 +2052,7 @@ macro c6000_sem_mpyspdp_exact(a, b, d, side) {
   flags = flags | 0x20; # INFO
   goto <done>;
   <invalid> flags = flags | 0x10;
-  <nan> d = sign | 0x7fffffffffffffff;
+  <nan_result> d = sign | 0x7fffffffffffffff;
   goto <done>;
   <zero> d = sign;
   <done> FMCR = FMCR | (flags << sideShift);
@@ -2162,8 +2162,8 @@ macro c6000_sem_mpysp2dp_exact(a, b, d, side) {
   c6000_sem_fp_select64(zeroResult, signedResult, result, result);
   local infinity:8 = signedResult | 0x7ff0000000000000;
   c6000_sem_fp_select64(infiniteResult, infinity, result, result);
-  local nan:8 = signedResult | 0x7fffffffffffffff;
-  c6000_sem_fp_select64(nanResult, nan, result, result);
+  local nan_result:8 = signedResult | 0x7fffffffffffffff;
+  c6000_sem_fp_select64(nanResult, nan_result, result, result);
   d = result;
   FMCR = FMCR | (flags << sideShift);
 }
@@ -2220,14 +2220,14 @@ macro c6000_sem_recip_sp(a, d, side, rsqrt) {
   d = float2float(truncated);
   goto <done>;
   <special>
-  if (fraction != 0) goto <nan>;
+  if (fraction != 0) goto <nan_result>;
   if (inverseRoot == 0) goto <infinity>;
   if (sign != 0) goto <negative>;
   d = 0;
   goto <done>;
   <infinity> d = sign;
   goto <done>;
-  <nan> d = 0x7fffffff;
+  <nan_result> d = 0x7fffffff;
   flags = 2;
   if ((fraction & 0x400000) != 0) goto <done>;
   flags = 0x12;
@@ -2277,14 +2277,14 @@ macro c6000_sem_recip_dp(a, d, side, rsqrt) {
   <seed> d = one & 0xfffff00000000000;
   goto <done>;
   <special>
-  if (fraction != 0) goto <nan>;
+  if (fraction != 0) goto <nan_result>;
   if (inverseRoot == 0) goto <infinity>;
   if (sign != 0) goto <negative>;
   d = 0;
   goto <done>;
   <infinity> d = sign;
   goto <done>;
-  <nan> d = 0x7fffffffffffffff;
+  <nan_result> d = 0x7fffffffffffffff;
   flags = 2;
   if ((fraction & 0x8000000000000) != 0) goto <done>;
   flags = 0x12;
@@ -2327,11 +2327,11 @@ macro c6000_sem_spdp_exact(a, d, side) {
   <normal> d = float2float(a);
   goto <done>;
   <special>
-  if (fraction != 0) goto <nan>;
+  if (fraction != 0) goto <nan_result>;
   d = (bigSign << 32) | 0x7ff0000000000000;
   flags = 0x20; # INFO
   goto <done>;
-  <nan> d = 0x7fffffffffffffff;
+  <nan_result> d = 0x7fffffffffffffff;
   flags = 2; # NAN2
   if ((fraction & 0x400000) != 0) goto <done>;
   flags = 0x12; # INVAL | NAN2
@@ -2420,11 +2420,11 @@ macro c6000_sem_dpsp_exact(a, d, side) {
   flags = 0x88; # INEX | DEN2
   goto <done>;
   <special>
-  if (fraction != 0) goto <nan>;
+  if (fraction != 0) goto <nan_result>;
   d = signSP | 0x7f800000;
   flags = 0x20; # INFO
   goto <done>;
-  <nan> d = 0x7fffffff;
+  <nan_result> d = 0x7fffffff;
   flags = 2; # NAN2
   if ((fraction & 0x8000000000000) != 0) goto <done>;
   flags = 0x12; # INVAL | NAN2
@@ -2471,10 +2471,10 @@ macro c6000_sem_mpysp_exact(a, b, d, side) {
   local result:4 = 0;
   c6000_sem_round_dp_to_sp(product, result, roundMode, flags);
   local special:1 = exponent == 2047;
-  local nan:1 = fraction != 0;
+  local nan_result:1 = fraction != 0;
   local specialResult:4 = signSP | 0x7f800000;
   local nanResult:4 = signSP | 0x7fffffff;
-  c6000_sem_fp_select32(nan, nanResult, specialResult, specialResult);
+  c6000_sem_fp_select32(nan_result, nanResult, specialResult, specialResult);
   c6000_sem_fp_select32(special, specialResult, result, result);
   local finiteMask:4 = 0 - zext(!special);
   FMCR = FMCR | ((flags & finiteMask) << sideShift);

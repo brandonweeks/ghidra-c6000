@@ -41,6 +41,13 @@ schedules. The eight language definitions share four compiled SLEIGH files; the
 variants do not filter per-device instruction legality. See
 [processor timing selection](pipeline-schedules.md#processor-timing-selection).
 
+### Other SLEIGH compilers
+
+The specs also compile with the C++ SLEIGH compiler in Ghidra's decompiler sources, which
+emulators such as Styx build them with. That compiler's lexer reserves the names of p-code
+operators (`nan`, `carry`, `round`, ...) even where Java SLEIGH takes them as labels or locals,
+so the semantics avoid them as names.
+
 ## Native CodeBrowser plugin
 
 `C6000Plugin` is a released `ProgramPlugin` with native program-context actions and
