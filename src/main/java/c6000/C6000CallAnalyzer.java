@@ -93,6 +93,11 @@ public class C6000CallAnalyzer extends AbstractAnalyzer {
 	public boolean added(Program program, AddressSetView set, TaskMonitor monitor,
 			MessageLog log) throws CancelledException {
 		Listing listing = program.getListing();
+		// Late Branch Flow runs this pass again over the code this analyzer has just been given, often
+		// with nothing changed in between; the pass reads only the program, so it would find the same.
+		long before = program.getModificationNumber();
+		Settled settled = SETTLED.get(program);
+		if (settled != null && settled.modification() == before && settled.covered().contains(set)) return true;
 		List<Address> branches = new ArrayList<>();
 		// Code decoded just before an earlier call can supply its MVK/MVKH
 		// target, so revisit the look-back distance past each new range.
@@ -185,8 +190,19 @@ public class C6000CallAnalyzer extends AbstractAnalyzer {
 		}
 		if (recovered > 0) Msg.info(this, getName() + "> recovered " + recovered + " delayed call(s)");
 		if (unthunked > 0) Msg.info(this, getName() + "> " + unthunked + " function(s) entered by a call are not thunks");
+		if (program.getModificationNumber() != before) SETTLED.remove(program);
+		else {
+			AddressSet covered = new AddressSet(set);
+			if (settled != null && settled.modification() == before) covered.add(settled.covered());
+			SETTLED.put(program, new Settled(before, covered));
+		}
 		return true;
 	}
+
+	/** The addresses passes have covered, changing nothing, at this modification number of the program. */
+	private record Settled(long modification, AddressSetView covered) {}
+
+	private static final Map<Program, Settled> SETTLED = java.util.Collections.synchronizedMap(new WeakHashMap<>());
 
 	/**
 	 * Unclassified branches, and CALL_RETURN tail calls that Ghidra's
@@ -3400,6 +3416,44 @@ public class C6000CallAnalyzer extends AbstractAnalyzer {
 		private final java.util.IdentityHashMap<Instruction, List<Register>> issueWritesCache = new java.util.IdentityHashMap<>();
 		private long issueWritesStamp = -1;
 
+		// stable() runs for every predicate fact of every instruction of a look-back, and each run walked
+		// the whole path, printing each mnemonic for its result delay and timing the path again: on a long
+		// path through a switch that was most of a pass. Both are kept while the program stays as it is. A
+		// walker reads through one recording at most, so what it keeps was read through that recording.
+		private final java.util.IdentityHashMap<Instruction, Integer> delays = new java.util.IdentityHashMap<>();
+		private long delaysStamp = -1;
+
+		private int delayOf(Instruction insn) {
+			long stamp = program.getModificationNumber();
+			if (delaysStamp != stamp || delays.size() > 200_000) { delays.clear(); delaysStamp = stamp; }
+			Integer known = delays.get(insn);
+			if (known == null) delays.put(insn, known = resultDelay(insn));
+			return known;
+		}
+
+		private List<Instruction> cycledPath;
+		private Instruction cycledFirst, cycledLast;
+		private int cycledSize;
+		private int[] cycledCycles;
+		private long cycledStamp = -1;
+
+		/** {@link #issueCycles} of a path asked again and again unchanged; the answer is not to be written. */
+		private int[] pathCycles(List<Instruction> path) {
+			if (path == timedPath || path.isEmpty()) return issueCycles(path);
+			long stamp = program.getModificationNumber();
+			int size = path.size();
+			if (path != cycledPath || stamp != cycledStamp || size != cycledSize || path.get(0) != cycledFirst ||
+					path.get(size - 1) != cycledLast) {
+				cycledCycles = issueCycles(path);
+				cycledPath = path;
+				cycledStamp = stamp;
+				cycledSize = size;
+				cycledFirst = path.get(0);
+				cycledLast = path.get(size - 1);
+			}
+			return cycledCycles;
+		}
+
 		private List<Register> issueWritesNow(Instruction insn) {
 			List<Register> writes = new ArrayList<>();
 			// Native delay carriers include their followers' results; those have
@@ -3796,12 +3850,13 @@ public class C6000CallAnalyzer extends AbstractAnalyzer {
 			if (predicate == null) return false;
 			Register register = program.getRegister(predicate.replace("!", ""));
 			boolean nonzero = predicate.startsWith("!") != taken;
-			int[] cycles = issueCycles(path);
+			int[] cycles = pathCycles(path);
 			int first = cycles[Math.min(query, anchor)], last = cycles[Math.max(query, anchor)];
 			for (int i = 0; i < path.size(); i++) {
-				Instruction insn = path.get(i);int delay = resultDelay(insn);Register load = loadDestination(insn);
-				if (delay == 0 || cycles[i] + delay < first || cycles[i] + delay >= last ||
-					(load != null ? !overlaps(load, register) : issueWrites(insn).stream().noneMatch(r -> overlaps(r, register)))) continue;
+				Instruction insn = path.get(i);int delay = delayOf(insn);
+				if (delay == 0 || cycles[i] + delay < first || cycles[i] + delay >= last) continue;
+				Register load = loadDestination(insn);
+				if (load != null ? !overlaps(load, register) : issueWrites(insn).stream().noneMatch(r -> overlaps(r, register))) continue;
 				String guard = predicate(insn);
 				boolean skipped = query >= anchor && guard != null &&
 					guard.replace("!", "").equals(register.getName()) && (guard.startsWith("!") ? !nonzero : nonzero) == false &&

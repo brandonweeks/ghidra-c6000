@@ -34,6 +34,14 @@
   * Pipeline Schedules returns at once when the program records no schedule, instead of
     listing the program's option groups for every function.
 
+* Delayed-call recovery is cheaper on long look-backs. The check that a predicate fact still
+  holds (`stable`) runs for every fact of every instruction of a look-back, and each run
+  printed every mnemonic of the path for its result delay and timed the path again; both are
+  now kept per walker while the program is unchanged. On code behind a large switch one
+  branch took 0.4 s to classify and takes about a quarter of that. A pass over addresses that
+  an earlier pass covered without changing anything, with the program unmodified since,
+  returns at once: Late Branch Flow runs the pass again right after the analyzer itself.
+
 * The SLEIGH semantics no longer use `nan`, `carry` or `round` as labels or locals (now
   `nan_result`, `carry_out`, `round_result`), nor a local `a` in two compact multiplies (`lo`),
   so the specs compile with the C++ SLEIGH compiler as well as Ghidra's. P-code is unchanged.
