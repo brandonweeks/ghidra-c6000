@@ -34,6 +34,7 @@ import ghidra.program.model.address.Address;
 import ghidra.program.model.address.AddressSet;
 import ghidra.program.model.address.AddressSetView;
 import ghidra.program.model.lang.Register;
+import ghidra.program.model.listing.BookmarkType;
 import ghidra.program.model.listing.FlowOverride;
 import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.Instruction;
@@ -105,8 +106,8 @@ public class C6000JumpTableAnalyzer extends AbstractAnalyzer {
 		return true;
 	}
 
-	/** Recover the dispatches in {@code region}; returns how many were found. */
-	static int recover(Program program, AddressSetView region, TaskMonitor monitor,
+	/** Recover the dispatches in {@code region}; returns how many it changed (0 once settled). */
+	public static int recover(Program program, AddressSetView region, TaskMonitor monitor,
 			MessageLog log) throws CancelledException {
 		repairDetachedOverrides(program, monitor, log);
 		AddressSetView set = region;
@@ -145,8 +146,13 @@ public class C6000JumpTableAnalyzer extends AbstractAnalyzer {
 					changed = true;
 				}
 				if (listing.getInstructionAt(target) == null) {
-					C6000DelaySlots.announce(program, disassembler.disassemble(target, null, true));
-					changed = true;
+					AddressSetView decoded = disassembler.disassemble(target, null, true);
+					C6000DelaySlots.announce(program, decoded);
+					// A case that will not decode (defined data over it, such as a string the
+					// ASCII analyzer laid before the switch was known) is no change: counting it
+					// refixed the body, which re-queued this function, which tried it again.
+					if (decoded != null && !decoded.isEmpty()) changed = true;
+					else blocked(program, at, target);
 				}
 			}
 			Function function = listing.getFunctionContaining(at);
@@ -628,6 +634,16 @@ public class C6000JumpTableAnalyzer extends AbstractAnalyzer {
 				owner.getID() == function.getID()) return true;
 		}
 		return false;
+	}
+
+	/** Mark, once, a case target that defined data keeps from decoding; the user can clear the data. */
+	private static void blocked(Program program, Address branch, Address target) {
+		var bookmarks = program.getBookmarkManager();
+		if (bookmarks.getBookmark(target, BookmarkType.WARNING, "C6000 Jump Tables") != null) return;
+		var data = program.getListing().getDataContaining(target);
+		bookmarks.setBookmark(target, BookmarkType.WARNING, "C6000 Jump Tables",
+			"switch case of " + branch + " does not decode" +
+				(data != null ? ": data at " + data.getMinAddress() + " covers it" : ""));
 	}
 
 	private static boolean hasFlowTo(Instruction branch, Address target) {

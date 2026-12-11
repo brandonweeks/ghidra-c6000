@@ -291,6 +291,14 @@
 
 ### Fixed
 
+* Jump-table recovery no longer counts a case it cannot decode as a change. A case target that
+  defined data covers (a string the ASCII analyzer laid over code before the switch was known)
+  made every pass report the switch again and refix the function's body; on a large C674x image
+  that refix re-laid delay windows, which queued the function again, and `analyzeChanges` after
+  bulk function creation ran for hours. The case keeps its reference, and a warning bookmark
+  ("C6000 Jump Tables") marks it once. `C6000JumpTableAnalyzer.recover` is public and returns how
+  many dispatches it changed. New fixture `switch-case-data`, test `C6000SwitchCaseDataTest`.
+
 * `C6000PacketCycles` decodes an instruction's p-code again when its bytes in program memory
   have changed, instead of keeping the first decode at that address, so code a caller writes to
   program memory between runs executes. New fixture `packet-rewrite`; `C6000PacketExecutorTest`
