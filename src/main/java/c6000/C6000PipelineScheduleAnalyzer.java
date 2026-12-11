@@ -30,6 +30,9 @@ public final class C6000PipelineScheduleAnalyzer extends AbstractAnalyzer {
             MessageLog log) throws CancelledException {
         // A reference or caller-byte edit can invalidate a contract outside `set`.
         // Only explicitly recorded functions are compiled; all others are untouched.
+        // Asked of every function on every pass, and each answer lists the program's option groups:
+        // with no schedule recorded, which is nearly always, there is nothing to ask.
+        if (!program.getOptionsNames().contains(C6000PipelineSchedules.OPTIONS)) return true;
         var functions = program.getFunctionManager().getFunctions(true);
         while (functions.hasNext()) {
             monitor.checkCancelled();

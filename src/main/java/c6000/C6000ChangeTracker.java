@@ -22,7 +22,7 @@ import ghidra.program.util.ProgramChangeRecord;
  * program on each pass; this tells it which parts of the program a pass can have affected.
  * A change that names no address (an undo, a language change) is counted as {@link #unplaced}.
  */
-final class C6000ChangeTracker implements DomainObjectListener {
+public final class C6000ChangeTracker implements DomainObjectListener {
 	private static final Map<Program, C6000ChangeTracker> TRACKERS =
 		Collections.synchronizedMap(new WeakHashMap<>());
 
@@ -37,8 +37,17 @@ final class C6000ChangeTracker implements DomainObjectListener {
 	private int unplaced;
 	private boolean fresh = true;
 
+	/** What one more reader has not seen yet: a pass other than delay-window recovery, which keeps its own account. */
+	private static final class Unseen {
+		AddressSet changed = new AddressSet();
+		int unplaced;
+		boolean fresh = true;
+	}
+
+	private final Map<Object, Unseen> readers = new HashMap<>();
+
 	/** The tracker of {@code program}, listening from its first use on. */
-	static C6000ChangeTracker of(Program program) {
+	public static C6000ChangeTracker of(Program program) {
 		synchronized (TRACKERS) {
 			C6000ChangeTracker tracker = TRACKERS.get(program);
 			if (tracker == null) {
@@ -54,10 +63,10 @@ final class C6000ChangeTracker implements DomainObjectListener {
 	}
 
 	/** What changed since the last take, and how many changes named no address. */
-	record Changes(AddressSetView addresses, int unplaced, boolean fresh) {}
+	public record Changes(AddressSetView addresses, int unplaced, boolean fresh) {}
 
 	/** Deliver pending events, then return and reset what changed since the last take. */
-	Changes take(Program program) {
+	public Changes take(Program program) {
 		program.flushEvents();
 		synchronized (this) {
 			Changes changes = new Changes(changed, unplaced, fresh);
@@ -68,20 +77,55 @@ final class C6000ChangeTracker implements DomainObjectListener {
 		}
 	}
 
+	/**
+	 * The same for {@code reader} alone: what changed since that reader last asked, whoever else has asked
+	 * since. Fresh the first time, when nothing is known of what came before.
+	 */
+	public Changes take(Program program, Object reader) {
+		program.flushEvents();
+		synchronized (this) {
+			Unseen unseen = readers.computeIfAbsent(reader, r -> new Unseen());
+			Changes changes = new Changes(unseen.changed, unseen.unplaced, unseen.fresh);
+			unseen.changed = new AddressSet();
+			unseen.unplaced = 0;
+			unseen.fresh = false;
+			return changes;
+		}
+	}
+
+	/** Deliver pending events, then return what changed since the last {@link #take(Program)}, which stays pending. */
+	AddressSet pending(Program program) {
+		program.flushEvents();
+		synchronized (this) {
+			return new AddressSet(changed);
+		}
+	}
+
+	private void unplaced() {
+		unplaced++;
+		for (Unseen unseen : readers.values()) unseen.unplaced++;
+	}
+
 	@Override
 	public synchronized void domainObjectChanged(DomainObjectChangedEvent event) {
 		for (int i = 0; i < event.numRecords(); i++) {
 			DomainObjectChangeRecord record = event.getChangeRecord(i);
 			if (!(record instanceof ProgramChangeRecord change)) {
-				unplaced++;
+				unplaced();
 				continue;
 			}
 			boolean placed = add(change.getStart(), change.getEnd());
+			boolean placeless = false;
 			for (Object value : new Object[] { change.getObject(), change.getOldValue(), change.getNewValue() }) {
 				if (value instanceof Reference r) placed |= add(r.getFromAddress(), null) | add(r.getToAddress(), null);
 				else if (value instanceof Function f) placed |= function(f);
 				else if (value instanceof CodeUnit unit) placed |= add(unit.getMinAddress(), unit.getMaxAddress());
-				else if (value instanceof ghidra.program.model.symbol.Symbol symbol) placed |= add(symbol.getAddress(), null);
+				else if (value instanceof ghidra.program.model.symbol.Symbol symbol) {
+					// A namespace (a switch's, a class's) has no address: no proof can have read it. Symbols
+					// are looked up by address, and a symbol moved into the namespace reports its own.
+					if (symbol.getAddress() == null || !symbol.getAddress().isMemoryAddress()) placeless = true;
+					else placed |= add(symbol.getAddress(), null);
+				}
 				else if (value instanceof Address a) placed |= add(a, null);
 				else if (value instanceof AddressSetView set) for (AddressRange range : set) placed |= add(range.getMinAddress(), range.getMaxAddress());
 			}
@@ -91,7 +135,7 @@ final class C6000ChangeTracker implements DomainObjectListener {
 				var f = getFunctionAt(change);
 				if (f != null) placed |= function(f);
 			}
-			if (!placed) unplaced++;
+			if (!placed && !placeless) unplaced();
 		}
 	}
 
@@ -127,6 +171,7 @@ final class C6000ChangeTracker implements DomainObjectListener {
 		if (end == null || !end.isMemoryAddress() || !end.getAddressSpace().equals(start.getAddressSpace()) ||
 			end.compareTo(start) < 0) end = start;
 		changed.add(start, end);
+		for (Unseen unseen : readers.values()) unseen.changed.add(start, end);
 		return true;
 	}
 }

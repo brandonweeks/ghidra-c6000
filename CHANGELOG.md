@@ -10,6 +10,30 @@
 
 ### Changed
 
+* Delay-window recovery no longer makes a full pass because a namespace was created. A change
+  that names no address makes the next pass re-prove every branch of the program, and creating
+  a namespace is one: Ghidra's switch analysis makes a namespace per switch, so on an image
+  with many switches nearly every pass was a full one (some 140,000 branches, 45 s and more,
+  hundreds of times). A namespace has no address and no proof reads one; a label put in it
+  still reports its own address. `C6000ChangeTracker` is public for the new check
+  `C6000NamespaceChangeTest`.
+
+* Passes that read every instruction of the program on each run read only what a run can
+  concern. Results are unchanged; on a large C674x image, where auto-analysis runs these
+  passes hundreds of times, each read was 0.5 s to several seconds:
+  * Delay-window recovery's incremental passes take their branches, jumps and windowed
+    instructions from what changed (before the pass or during it) and from the proofs a change
+    made stale, instead of asking every instruction of the listing whether it is selected. A
+    full pass, and the confirming pass at the end of analysis, read everything as before.
+  * Register Branch Flow reads the branches changed since it last looked, from its own account
+    of the program's changes (`C6000ChangeTracker.take(program, reader)`; new check
+    `C6000ChangeReadersTest`), and everything the first time and after a change that names no
+    address. `-Dc6000.delayWindows.incremental=false` makes it read everything again, too.
+  * Nested Branch Lifting collects where the program's latched jumps land only when a row it
+    is settling needs that, not at the end of every pass.
+  * Pipeline Schedules returns at once when the program records no schedule, instead of
+    listing the program's option groups for every function.
+
 * The SLEIGH semantics no longer use `nan`, `carry` or `round` as labels or locals (now
   `nan_result`, `carry_out`, `round_result`), nor a local `a` in two compact multiplies (`lo`),
   so the specs compile with the C++ SLEIGH compiler as well as Ghidra's. P-code is unchanged.

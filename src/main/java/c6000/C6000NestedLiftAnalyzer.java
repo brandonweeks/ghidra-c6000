@@ -143,11 +143,20 @@ public final class C6000NestedLiftAnalyzer extends AbstractAnalyzer {
 		int settled = 0;
 		// Where each latched jump lands and goes. A row's flow references can be left from an earlier
 		// lifting of its stretch, and miss a jump landed there since, so the landings say where they go.
-		Map<Address, List<Address>> jumps = new HashMap<>();
-		for (Instruction insn : program.getListing().getInstructions(true))
-			for (var land : walker.landingsAt(insn.getMinAddress()))
-				if (land.kind() != 2 && land.target() != null)
-					jumps.computeIfAbsent(land.target(), k -> new ArrayList<>()).add(insn.getMinAddress());
+		// Read from every instruction of the program, so only once a row needs it: most passes are
+		// over a few functions that hold no landing, and paid for the whole program each time.
+		Map<Address, List<Address>> found = new HashMap<>();
+		boolean[] read = { false };
+		java.util.function.Supplier<Map<Address, List<Address>>> jumps = () -> {
+			if (!read[0]) {
+				read[0] = true;
+				for (Instruction insn : program.getListing().getInstructions(true))
+					for (var land : walker.landingsAt(insn.getMinAddress()))
+						if (land.kind() != 2 && land.target() != null)
+							found.computeIfAbsent(land.target(), k -> new ArrayList<>()).add(insn.getMinAddress());
+			}
+			return found;
+		};
 		Set<Function> cut = new java.util.TreeSet<>(java.util.Comparator.comparing(Function::getEntryPoint));
 		for (Function function : program.getFunctionManager().getFunctions(set, true)) {
 			monitor.checkCancelled();
@@ -254,7 +263,7 @@ public final class C6000NestedLiftAnalyzer extends AbstractAnalyzer {
 	 * there still runs what the hardware runs.
 	 */
 	private static boolean settle(Program program, C6000CallAnalyzer.Walker walker, Instruction row,
-			Map<Address, List<Address>> jumps, Set<Function> cut, MessageLog log) {
+			java.util.function.Supplier<Map<Address, List<Address>>> jumps, Set<Function> cut, MessageLog log) {
 		var listing = program.getListing();
 		Address site = row.getMinAddress();
 		var held = walker.landingsAt(site);
@@ -291,7 +300,7 @@ public final class C6000NestedLiftAnalyzer extends AbstractAnalyzer {
 			}
 			// A way in the planner knows too: a function or program entry, or an address held as data.
 			if (walker.externalEntry(at)) return false;
-			Set<Address> ways = new java.util.LinkedHashSet<>(jumps.getOrDefault(at.getMinAddress(), List.of()));
+			Set<Address> ways = new java.util.LinkedHashSet<>(jumps.get().getOrDefault(at.getMinAddress(), List.of()));
 			for (Reference ref : program.getReferenceManager().getReferencesTo(at.getMinAddress())) {
 				if (!ref.getReferenceType().isFlow() || ref.getReferenceType().isCall()) continue;
 				Instruction from = listing.getInstructionContaining(ref.getFromAddress());

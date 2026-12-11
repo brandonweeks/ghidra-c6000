@@ -139,7 +139,7 @@ public final class C6000DelaySlots {
      * Incremental recovery; -Dc6000.delayWindows.incremental=false makes every pass a full one again, with no
      * change tracking and no recording.
      */
-    private static final boolean INCREMENTAL =
+    static final boolean INCREMENTAL =
         !"false".equalsIgnoreCase(System.getProperty("c6000.delayWindows.incremental"));
 
     /**
@@ -188,6 +188,30 @@ public final class C6000DelaySlots {
                 C6000ProofReads.stale(proofs.lays.get(ins.getAddress()), changed, ins.getAddress());
         }
 
+        /**
+         * The instructions a pass can select, in address order: every one on a full pass. Otherwise those
+         * in what changed, before the pass or during it, those whose proof in {@code proved} is stale,
+         * and {@code forced}. Any other either holds a proof nothing has touched, or was not one to
+         * prove when the last pass looked and is as it was then; reading each of them, on every pass
+         * over a large image, cost more than the proofs.
+         */
+        Iterable<Instruction> source(Program program, Map<Address, long[]> proved, Collection<Address> forced) {
+            var listing = program.getListing();
+            if (changed == null) return listing.getInstructions(true);
+            AddressSet where = new AddressSet(changed);
+            where.add(C6000ChangeTracker.of(program).pending(program));
+            TreeSet<Address> at = new TreeSet<>(forced);
+            for (var entry : proved.entrySet())
+                if (C6000ProofReads.stale(entry.getValue(), changed, entry.getKey())) at.add(entry.getKey());
+            for (Instruction ins : listing.getInstructions(whole(program, where), true)) at.add(ins.getAddress());
+            List<Instruction> found = new ArrayList<>(at.size());
+            for (Address a : at) {
+                Instruction ins = listing.getInstructionAt(a);
+                if (ins != null) found.add(ins);
+            }
+            return found;
+        }
+
         boolean fall(Instruction ins) {
             return changed == null || C6000ProofReads.stale(proofs.falls.get(ins.getAddress()), changed, ins.getAddress());
         }
@@ -197,6 +221,16 @@ public final class C6000DelaySlots {
             proofs.jumps.put(at, C6000ProofReads.pack(reads));
             forcedLays.addAll(proofs.cut(at, cutTo));
         }
+    }
+
+    /** {@code set}, with each range begun at the instruction that holds its first address. */
+    static AddressSet whole(Program program, AddressSetView set) {
+        AddressSet whole = new AddressSet(set);
+        for (var range : set) {
+            Instruction first = program.getListing().getInstructionContaining(range.getMinAddress());
+            if (first != null && !first.getMinAddress().equals(range.getMinAddress())) whole.add(first.getMinAddress(), range.getMinAddress());
+        }
+        return whole;
     }
 
     /** The cuts, with their instructions viewed through {@code recording}. */
@@ -219,9 +253,7 @@ public final class C6000DelaySlots {
         int preempted = neutralise(program, cuts, result, monitor, selection);
         if (preempted > 0) log.appendMsg("C6000 Delay Slots", "continued " + preempted + " preempted jump(s)");
         List<Address> candidates = new ArrayList<>(), stale = new ArrayList<>(), uncut = new ArrayList<>();
-        var it = program.getListing().getInstructions(true);
-        while (it.hasNext()) {
-            var ins = it.next();
+        for (Instruction ins : selection.source(program, selection.proofs == null ? Map.of() : selection.proofs.lays, selection.forcedLays)) {
             String full = C6000CallAnalyzer.mnemonic(ins), name = C6000CallAnalyzer.baseName(ins);
             if (full.startsWith("_")) continue;
             if (!selection.lay(ins)) continue;
@@ -269,7 +301,7 @@ public final class C6000DelaySlots {
         }
         // Windows lay() did not lay or confirm: the packet primer's parallel-peer windows, say.
         List<Instruction> windowed = new ArrayList<>();
-        for (Instruction ins : program.getListing().getInstructions(true))
+        for (Instruction ins : selection.source(program, selection.proofs == null ? Map.of() : selection.proofs.falls, Set.of()))
             if (ins.getPrototype().getDelaySlotByteCount() > 0 && selection.fall(ins)) windowed.add(ins);
         for (Instruction ins : windowed) {
             if (!selection.recording()) { proveFallThrough(program, ins); continue; }
@@ -622,10 +654,8 @@ public final class C6000DelaySlots {
     private static int neutralise(Program program, Map<Address, C6000CallAnalyzer.Preemption> cuts,
             List<Repair> result, TaskMonitor monitor, Selection selection) throws Exception {
         List<Address> jumps = new ArrayList<>();
-        for (var it = program.getListing().getInstructions(true); it.hasNext();) {
-            var ins = it.next();
+        for (Instruction ins : selection.source(program, selection.proofs == null ? Map.of() : selection.proofs.jumps, selection.forcedJumps))
             if (C6000CallAnalyzer.Walker.displacementJump(ins) && selection.jump(ins)) jumps.add(ins.getAddress());
-        }
         // Without recording, one walker and reader serve the whole pass (their caches with them).
         var sharedWalker = selection.recording() ? null : new C6000CallAnalyzer.Walker(program);
         var sharedReader = selection.recording() ? null : new Reader(program, Map.of());

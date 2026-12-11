@@ -51,6 +51,9 @@ CORE = [
     case("branch-flow", "InitializedBlocks", "C6000_INITIALIZED_BLOCKS_OK", args=[]),
     # The script adds a non-loaded overlay block, as the ELF loader does for .shstrtab.
     case("branch-flow", "OverlayRange", "C6000_OVERLAY_RANGE_OK", args=[]),
+    # The script creates namespaces, as Ghidra's switch analysis does: no reason for a full delay-window pass.
+    case("branch-flow", "NamespaceChange", "C6000_NAMESPACE_CHANGE_OK", args=[]),
+    case("branch-flow", "ChangeReaders", "C6000_CHANGE_READERS_OK", args=[]),
     case("delayed-call", "DelayedCall", "C6000_DELAYED_CALL_OK", None, analysis=True),
     case("compact-entry-window", "CompactEntryWindow", "C6000_COMPACT_ENTRY_WINDOW_OK", None, analysis=True),
     case("far-call-pair", "FarCallPair", "C6000_FAR_CALL_PAIR_OK", None, analysis=True),

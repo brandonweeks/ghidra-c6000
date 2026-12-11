@@ -79,7 +79,19 @@ public class C6000RegisterBranchAnalyzer extends AbstractAnalyzer {
 		// Calls discovered during later analysis can materialize branch thunks
 		// outside the current added set. Revisit every decoded branch here so
 		// those thunks receive terminal p-code before decompilation.
-		InstructionIterator instructions = listing.getInstructions(true);
+		// Every branch the program has changed since this pass last looked, that is: whether one is
+		// to be corrected is read from the branch alone (its form, override and context), so one
+		// that nothing has touched is as the last pass left it. Reading every instruction of a large
+		// image on each of the hundreds of passes its analysis makes was a sixth of the time.
+		// The set given is not added: Late Branch Flow passes the whole program, and new code in it
+		// is a change like any other.
+		AddressSetView where = null;
+		if (C6000DelaySlots.INCREMENTAL) {
+			var changes = C6000ChangeTracker.of(program).take(program, C6000RegisterBranchAnalyzer.class);
+			if (!changes.fresh() && changes.unplaced() == 0)
+				where = C6000DelaySlots.whole(program, changes.addresses());
+		}
+		InstructionIterator instructions = where == null ? listing.getInstructions(true) : listing.getInstructions(where, true);
 		while (instructions.hasNext()) {
 			monitor.checkCancelled();
 			Instruction instruction = instructions.next();
