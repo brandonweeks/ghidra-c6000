@@ -99,6 +99,9 @@ public class C6000CallAnalyzer extends AbstractAnalyzer {
 		AddressSet scan = new AddressSet(set);
 		for (AddressRange range : set.getAddressRanges()) {
 			Address end = range.getMaxAddress();
+			// A non-loaded or overlay block (the ELF loader's .shstrtab, say) holds no code to
+			// revisit, and its space's maximum can lie before the range's end: widening overflowed.
+			if (!end.getAddressSpace().isLoadedMemorySpace() || end.getAddressSpace().isOverlaySpace()) continue;
 			long room = end.getAddressSpace().getMaxAddress().subtract(end);
 			scan.add(end, end.add(Math.min(room, LOOK_BACK * 4L)));
 		}

@@ -299,6 +299,11 @@
   ("C6000 Jump Tables") marks it once. `C6000JumpTableAnalyzer.recover` is public and returns how
   many dispatches it changed. New fixture `switch-case-data`, test `C6000SwitchCaseDataTest`.
 
+* Delayed-call recovery skips non-loaded and overlay ranges when it widens a range by the
+  MVK/MVKH look-back distance. Re-analysing an ELF program handed it the `.shstrtab` overlay,
+  where the widening threw "Address Overflow in subtract" and aborted the pass, and the late
+  branch pass that runs it, for the whole program. New test `C6000OverlayRangeTest`.
+
 * `C6000PacketCycles` decodes an instruction's p-code again when its bytes in program memory
   have changed, instead of keeping the first decode at that address, so code a caller writes to
   program memory between runs executes. New fixture `packet-rewrite`; `C6000PacketExecutorTest`
