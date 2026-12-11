@@ -38,12 +38,29 @@
 # Writes with side effects (SPRU733A 2.7.5, 2.7.9, Table 2-7; SPRUFE8B 2.9.2).
 # ICR/ISR clear/set IFR15-4 and are never read back; ECR clears EFR NXF/EXF/IXF/SXF.
 # CSR keeps CPU ID, REVISION ID and EN; MVC can only clear SAT.
+# CSR.GIE and TSR.GIE are one bit (SPRUFE8B 2.9.15, Table 2-23), so a write to either updates both.
+macro c6000_mvc_csr(v) {
+  CSR = (CSR & (v | 0xfffffdff) & 0xffff0300) | (v & 0xfcff);
+  TSR = (TSR & 0xfffffffe) | (v & 1);
+}
+# TSR: MVC writes GIE, SGIE and XEN, can set but not clear GEE, and leaves CXM, INT, EXC, SPLX and IB.
+macro c6000_mvc_tsr(v) {
+  TSR = (TSR & 0xfffffff4) | (v & 0xf);
+  CSR = (CSR & 0xfffffffe) | (v & 1);
+}
 :"MVC.S2" Src2, CtlDst is c_is16=0 & creg=0 & z=0 & Src2 & CtlDst & crf_dst=1 & i17=0
   & i1=1 & i2=0 & i3=0 & i4=0 & i5=1 & i6=0 & i7=1 & i8=1 & i9=1 & i10=0 & i11=0
-{ CSR = (CSR & (Src2 | 0xfffffdff) & 0xffff0300) | (Src2 & 0xfcff); }
+{ c6000_mvc_csr(Src2); }
 :^Cond^"MVC.S2" Src2, CtlDst is c_is16=0 & Cond & creg!=7 & creg!=0 & Src2 & CtlDst & crf_dst=1 & i17=0
   & i1=1 & i2=0 & i3=0 & i4=0 & i5=1 & i6=0 & i7=1 & i8=1 & i9=1 & i10=0 & i11=0
-{ if (Cond == 0) goto <skip>; CSR = (CSR & (Src2 | 0xfffffdff) & 0xffff0300) | (Src2 & 0xfcff); <skip> }
+{ if (Cond == 0) goto <skip>; c6000_mvc_csr(Src2); <skip> }
+
+:"MVC.S2" Src2, CtlDst is c_is16=0 & creg=0 & z=0 & Src2 & CtlDst & crf_dst=26 & crhi=0
+  & i1=1 & i2=0 & i3=0 & i4=0 & i5=1 & i6=0 & i7=1 & i8=1 & i9=1 & i10=0 & i11=0
+{ c6000_mvc_tsr(Src2); }
+:^Cond^"MVC.S2" Src2, CtlDst is c_is16=0 & Cond & creg!=7 & creg!=0 & Src2 & CtlDst & crf_dst=26 & crhi=0
+  & i1=1 & i2=0 & i3=0 & i4=0 & i5=1 & i6=0 & i7=1 & i8=1 & i9=1 & i10=0 & i11=0
+{ if (Cond == 0) goto <skip>; c6000_mvc_tsr(Src2); <skip> }
 
 :"MVC.S2" Src2, CtlDst is c_is16=0 & creg=0 & z=0 & Src2 & CtlDst & crf_dst=2 & i17=0
   & i1=1 & i2=0 & i3=0 & i4=0 & i5=1 & i6=0 & i7=1 & i8=1 & i9=1 & i10=0 & i11=0

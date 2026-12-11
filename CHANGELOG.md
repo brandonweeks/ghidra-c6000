@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+
+* `MVC` to CSR or TSR now updates the GIE bit the two registers share (SPRUFE8B 2.9.15); a write
+  to TSR used to leave CSR.GIE alone, so p-code emulation kept interrupts enabled after code
+  cleared GIE through TSR (as SYS/BIOS's interrupt dispatcher does).
+
 ### Changed
 
 * The SLEIGH semantics no longer use `nan`, `carry` or `round` as labels or locals (now
